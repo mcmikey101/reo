@@ -3,7 +3,7 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.errors import register_error_handlers
-from app.routers import dashboard, health, imports, points
+from app.routers import dashboard, health, imports, points, reviews
 
 
 def create_app() -> FastAPI:
@@ -21,6 +21,7 @@ def create_app() -> FastAPI:
     app.include_router(health.router)
     app.include_router(imports.router)
     app.include_router(points.router)
+    app.include_router(reviews.router)
     return app
 
 

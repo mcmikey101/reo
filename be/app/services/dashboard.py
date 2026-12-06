@@ -3,31 +3,22 @@ from math import fsum
 
 from sqlalchemy import Date, DateTime, cast, func
 
-from app.models import Point, Review, ReviewSentiment, Source
-from app.schemas.dashboard import (
-    Dashboard,
-    DashboardFilters,
-    DashboardKpis,
-    DashboardParams,
-    DashboardWeek,
-)
+from app.models import Review, ReviewSentiment
+from app.schemas.dashboard import Dashboard, DashboardKpis, DashboardWeek
 from app.schemas.imports import SentimentCounts
+from app.schemas.review_selection import ReviewSelectionParams
 from app.scope import OrgScope
+from app.services.review_selection import select_reviews
 from app.services.sentiment import satisfaction_index
 
-DEFAULT_PERIOD_DAYS = 30
 
-
-def get_dashboard(scope: OrgScope, params: DashboardParams) -> Dashboard:
-    date_to = params.date_to
-    date_from = params.date_from or date.fromordinal(
-        max(1, date_to.toordinal() - DEFAULT_PERIOD_DAYS + 1)
-    )
+def get_dashboard(scope: OrgScope, params: ReviewSelectionParams) -> Dashboard:
+    selection = params.resolve_selection()
     review_timestamp = cast(Review.date, DateTime)
     week_start = cast(func.date_trunc("week", review_timestamp), Date).label("week_start")
     done = ReviewSentiment.status == "done"
     statement = (
-        scope.select(Point)
+        select_reviews(scope, selection)
         .with_only_columns(
             week_start,
             func.count().label("reviews_count"),
@@ -40,16 +31,8 @@ def get_dashboard(scope: OrgScope, params: DashboardParams) -> Dashboard:
             func.count().filter(done, ReviewSentiment.label == "negative").label("negative"),
             maintain_column_froms=True,
         )
-        .join(Source, Source.point_id == Point.id)
-        .join(Review, Review.source_id == Source.id)
-        .outerjoin(ReviewSentiment, ReviewSentiment.review_id == Review.id)
-        .where(Review.date.between(date_from, date_to))
         .group_by("week_start")
     )
-    if params.point_ids:
-        statement = statement.where(Point.id.in_(params.point_ids))
-    if params.source_ids:
-        statement = statement.where(Source.id.in_(params.source_ids))
 
     rows = scope.db.execute(statement).all()
     sentiment_counts = SentimentCounts(
@@ -79,8 +62,8 @@ def get_dashboard(scope: OrgScope, params: DashboardParams) -> Dashboard:
 
     by_week = {row.week_start: row for row in rows}
     weekly = []
-    first_monday = date_from.toordinal() - date_from.weekday()
-    for ordinal in range(first_monday, date_to.toordinal() + 1, 7):
+    first_monday = selection.date_from.toordinal() - selection.date_from.weekday()
+    for ordinal in range(first_monday, selection.date_to.toordinal() + 1, 7):
         monday = date.fromordinal(ordinal)
         row = by_week.get(monday)
         weekly.append(
@@ -92,12 +75,7 @@ def get_dashboard(scope: OrgScope, params: DashboardParams) -> Dashboard:
         )
 
     return Dashboard(
-        filters=DashboardFilters(
-            point_ids=params.point_ids,
-            source_ids=params.source_ids,
-            date_from=date_from,
-            date_to=date_to,
-        ),
+        filters=selection,
         kpis=kpis,
         sentiment_counts=sentiment_counts,
         weekly=weekly,

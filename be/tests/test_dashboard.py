@@ -1,52 +1,22 @@
-from collections.abc import Iterator
 from datetime import UTC, date, datetime
 from uuid import UUID, uuid4
 
 import pytest
-from alembic import command
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, select
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.db import get_db
 from app.deps import get_scope
 from app.main import create_app
 from app.models import Review, ReviewSentiment, Source
-from app.schemas import dashboard as dashboard_schemas
+from app.schemas import review_selection
 from app.scope import OrgScope
-from app.seed import DEMO_ORG_ID, OTHER_ORG_ID, POINTS, seed
+from app.seed import DEMO_ORG_ID, OTHER_ORG_ID, POINTS
 from app.services.imports import import_csv
 
 CSV_POINT, PARSER_POINT, *_ = [p["id"] for p in POINTS if p["organization_id"] == DEMO_ORG_ID]
 FOREIGN_POINT = next(p["id"] for p in POINTS if p["organization_id"] == OTHER_ORG_ID)
 PERIOD = {"date_from": "2026-11-24", "date_to": "2026-12-13"}
-
-
-@pytest.fixture(scope="module")
-def engine(database_url, alembic_config):
-    command.upgrade(alembic_config, "head")
-    engine = create_engine(database_url)
-    yield engine
-    engine.dispose()
-
-
-@pytest.fixture
-def db(engine) -> Iterator[Session]:
-    with engine.connect() as connection:
-        transaction = connection.begin()
-        with Session(bind=connection, join_transaction_mode="create_savepoint") as session:
-            seed(session)
-            session.commit()
-            yield session
-        transaction.rollback()
-
-
-@pytest.fixture
-def api(env, db):
-    app = create_app()
-    app.dependency_overrides[get_db] = lambda: db
-    with TestClient(app) as client:
-        yield client
 
 
 def _parser_review(db: Session, point_id: UUID, *, score: float) -> UUID:
@@ -75,7 +45,8 @@ def _parser_review(db: Session, point_id: UUID, *, score: float) -> UUID:
 
 
 @pytest.fixture
-def sources(db):
+def sources(review_db):
+    db = review_db
     scope = OrgScope(db, DEMO_ORG_ID)
     first = import_csv(
         scope,
@@ -130,8 +101,8 @@ def _dashboard(api: TestClient, **params):
     return response.json()
 
 
-def test_dashboard_aggregates_multiple_imports_and_a_parser_source(api, sources):
-    dashboard = _dashboard(api, **PERIOD)
+def test_dashboard_aggregates_multiple_imports_and_a_parser_source(review_api, sources):
+    dashboard = _dashboard(review_api, **PERIOD)
 
     assert dashboard["filters"] == PERIOD | {"point_ids": [], "source_ids": []}
     assert dashboard["kpis"] == {
@@ -151,10 +122,10 @@ def test_dashboard_aggregates_multiple_imports_and_a_parser_source(api, sources)
     ]
 
 
-def test_dashboard_combines_filters_and_excludes_other_organizations(api, sources):
+def test_dashboard_combines_filters_and_excludes_other_organizations(review_api, sources):
     csv_id, parser_id, foreign_id = sources
     dashboard = _dashboard(
-        api,
+        review_api,
         **PERIOD,
         point_ids=[CSV_POINT, FOREIGN_POINT],
         source_ids=[csv_id, parser_id, foreign_id, uuid4()],
@@ -167,16 +138,16 @@ def test_dashboard_combines_filters_and_excludes_other_organizations(api, source
         "score_sum": 0.0,
     }
 
-    parser_only = _dashboard(api, **PERIOD, source_ids=[parser_id, foreign_id])
+    parser_only = _dashboard(review_api, **PERIOD, source_ids=[parser_id, foreign_id])
     assert parser_only["kpis"]["reviews_count"] == 1
     assert parser_only["kpis"]["satisfaction_index"] == 75.0
-    assert _dashboard(api, **PERIOD, point_ids=[FOREIGN_POINT])["kpis"]["reviews_count"] == 0
-    assert _dashboard(api, **PERIOD, source_ids=[foreign_id])["kpis"]["reviews_count"] == 0
+    assert _dashboard(review_api, **PERIOD, point_ids=[FOREIGN_POINT])["kpis"]["reviews_count"] == 0
+    assert _dashboard(review_api, **PERIOD, source_ids=[foreign_id])["kpis"]["reviews_count"] == 0
 
 
 @pytest.mark.parametrize(("day", "reviews_count"), [("2026-12-01", 1), ("2026-12-02", 0)])
-def test_dashboard_without_processed_reviews(api, sources, day, reviews_count):
-    dashboard = _dashboard(api, date_from=day, date_to=day)
+def test_dashboard_without_processed_reviews(review_api, sources, day, reviews_count):
+    dashboard = _dashboard(review_api, date_from=day, date_to=day)
     assert dashboard["kpis"] == {
         "reviews_count": reviews_count,
         "processed_reviews_count": 0,
@@ -192,22 +163,22 @@ def test_dashboard_without_processed_reviews(api, sources, day, reviews_count):
     ]
 
 
-def test_dashboard_defaults_use_moscow_dates(api, monkeypatch):
+def test_dashboard_defaults_use_moscow_dates(review_api, monkeypatch):
     class FrozenDateTime(datetime):
         @classmethod
         def now(cls, tz=None):
             return datetime(2026, 12, 13, 22, tzinfo=UTC).astimezone(tz)
 
-    monkeypatch.setattr(dashboard_schemas, "datetime", FrozenDateTime)
-    filters = _dashboard(api)["filters"]
+    monkeypatch.setattr(review_selection, "datetime", FrozenDateTime)
+    filters = _dashboard(review_api)["filters"]
     assert filters == {
         "point_ids": [],
         "source_ids": [],
         "date_from": "2026-11-15",
         "date_to": "2026-12-14",
     }
-    assert _dashboard(api, date_to="2026-11-30")["filters"]["date_from"] == "2026-11-01"
-    assert _dashboard(api, date_from="2026-12-13")["filters"]["date_to"] == "2026-12-14"
+    assert _dashboard(review_api, date_to="2026-11-30")["filters"]["date_from"] == "2026-11-01"
+    assert _dashboard(review_api, date_from="2026-12-13")["filters"]["date_to"] == "2026-12-14"
 
 
 @pytest.mark.parametrize(

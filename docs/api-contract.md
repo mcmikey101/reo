@@ -522,3 +522,82 @@ date,text,rating
 ```
 
 При прерванном запуске или внутренней ошибке обработки `error` содержит `code: "analysis_failed"` и `message: "Не удалось завершить анализ"`. При `error` результат отражает только успешно обработанную часть импорта.
+
+## 7. Дашборд по общей выборке (REO-46)
+
+`GET /dashboard` возвращает KPI, распределение тональности и недельный ряд по одной выборке отзывов текущей организации. Результаты охватывают все подходящие отзывы из CSV и с площадок. Расчёт использует сохранённые результаты анализа.
+
+| Параметр запроса | Тип | По умолчанию |
+|---|---|---|
+| `point_ids` | UUID точки, параметр можно повторять | Все точки организации |
+| `source_ids` | UUID источника, параметр можно повторять | Все источники, подходящие по фильтру точек |
+| `date_from` | Дата `YYYY-MM-DD` | За 29 дней до `date_to`, с нижней границей `0001-01-01` |
+| `date_to` | Дата `YYYY-MM-DD` | Сегодня по `Europe/Moscow` |
+
+Например, `GET /dashboard?date_from=2026-11-24&date_to=2026-12-13`. Несколько точек передаются как `?point_ids=<uuid-1>&point_ids=<uuid-2>`. В пределах одного фильтра подходит любой из перечисленных ID. Фильтры точек, источников и периода применяются одновременно. Чужие и отсутствующие ID не дают совпадений, а корректные ID в том же фильтре учитываются. Обе границы периода включаются по дате отзыва. Некорректный UUID, неверная дата или `date_to` раньше `date_from` дают `422 validation_error`.
+
+Ответ `200 OK` возвращает применённые фильтры. Пустой массив ID в `filters` означает, что соответствующий фильтр не был задан.
+
+| Поле | Правило |
+|---|---|
+| `kpis.reviews_count` | Число всех отзывов выборки, включая отзывы без текста, оценки или результата анализа |
+| `kpis.processed_reviews_count` | Число отзывов с результатом `done` и сохранённым `score` |
+| `kpis.satisfaction_index` | `50 × (1 + среднее(score))` по всем обработанным отзывам выборки. Без обработанных отзывов — `null` |
+| `kpis.average_rating`, `kpis.ratings_count` | Среднее и число доступных оценок по шкале 1–5. Если оценок нет, среднее равно `null` |
+| `kpis.positive_share_pct`, `kpis.negative_share_pct` | Доли в процентах среди отзывов с определённой тональностью. Если таких отзывов нет, обе доли равны `null` |
+| `sentiment_counts` | Число результатов `done` по каждой метке: `positive`, `neutral`, `negative` |
+| `weekly` | Все календарные недели, пересекающие период, в порядке возрастания. `week_start` — дата понедельника. `processed_reviews_count` и `score_sum` учитывают только обработанные отзывы внутри выбранных дат, даже если неделя входит в период частично. Для недели без таких отзывов оба числа равны нулю |
+
+Пример ответа для периода из примера выше:
+
+```json
+{
+  "filters": {
+    "point_ids": [],
+    "source_ids": [],
+    "date_from": "2026-11-24",
+    "date_to": "2026-12-13"
+  },
+  "kpis": {
+    "reviews_count": 8,
+    "processed_reviews_count": 5,
+    "satisfaction_index": 65.0,
+    "average_rating": 3.6666666666666665,
+    "ratings_count": 6,
+    "positive_share_pct": 60.0,
+    "negative_share_pct": 20.0
+  },
+  "sentiment_counts": {"positive": 3, "neutral": 1, "negative": 1},
+  "weekly": [
+    {"week_start": "2026-11-23", "processed_reviews_count": 2, "score_sum": 2.0},
+    {"week_start": "2026-11-30", "processed_reviews_count": 2, "score_sum": -1.0},
+    {"week_start": "2026-12-07", "processed_reviews_count": 1, "score_sum": 0.5}
+  ]
+}
+```
+
+Пример пустой выборки за 14 декабря:
+
+```json
+{
+  "filters": {
+    "point_ids": [],
+    "source_ids": [],
+    "date_from": "2026-12-14",
+    "date_to": "2026-12-14"
+  },
+  "kpis": {
+    "reviews_count": 0,
+    "processed_reviews_count": 0,
+    "satisfaction_index": null,
+    "average_rating": null,
+    "ratings_count": 0,
+    "positive_share_pct": null,
+    "negative_share_pct": null
+  },
+  "sentiment_counts": {"positive": 0, "neutral": 0, "negative": 0},
+  "weekly": [
+    {"week_start": "2026-12-14", "processed_reviews_count": 0, "score_sum": 0.0}
+  ]
+}
+```

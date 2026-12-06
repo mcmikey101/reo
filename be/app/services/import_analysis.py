@@ -18,7 +18,7 @@ from app.schemas.imports import (
 )
 from app.scope import OrgScope
 from app.services.imports import select_import
-from app.services.sentiment import ImportSentimentSummary, analyze_import
+from app.services.sentiment import ImportSentimentSummary, analyze_import, satisfaction_index
 
 logger = logging.getLogger(__name__)
 
@@ -103,7 +103,7 @@ def _analysis_status(scope: OrgScope, report: ReviewImport) -> ImportAnalysis:
         status="error" if error else "done",
         result=ImportAnalysisResult(
             sentiment_counts=SentimentCounts(positive=positive, neutral=neutral, negative=negative),
-            satisfaction_index=50 * (1 + avg_score) if avg_score is not None else None,
+            satisfaction_index=satisfaction_index(avg_score),
         ),
         error=error,
     )

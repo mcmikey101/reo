@@ -35,6 +35,10 @@ class ImportSentimentSummary:
     error: int
 
 
+def satisfaction_index(mean_score: float | None) -> float | None:
+    return 50 * (1 + mean_score) if mean_score is not None else None
+
+
 def analyze_import(
     scope: OrgScope,
     import_id: UUID,

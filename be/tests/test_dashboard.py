@@ -1,6 +1,8 @@
-from datetime import UTC, date, datetime
+import json
+from datetime import UTC, date, datetime, timedelta
 from uuid import UUID, uuid4
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -12,6 +14,7 @@ from app.models import Review, ReviewSentiment, Source
 from app.schemas import review_selection
 from app.scope import OrgScope
 from app.seed import DEMO_ORG_ID, OTHER_ORG_ID, POINTS
+from app.services.dashboard_forecast import _cached_forecast
 from app.services.imports import import_csv
 
 CSV_POINT, PARSER_POINT, *_ = [p["id"] for p in POINTS if p["organization_id"] == DEMO_ORG_ID]
@@ -99,6 +102,235 @@ def _dashboard(api: TestClient, **params):
     response = api.get("/dashboard", params=params)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+@pytest.fixture
+def forecast_ml(monkeypatch):
+    _cached_forecast.cache_clear()
+    monkeypatch.setattr("app.services.dashboard_forecast.monotonic", lambda: 100.0)
+
+    def install(handler):
+        transport = httpx.MockTransport(handler)
+        monkeypatch.setattr(
+            httpx.HTTPTransport,
+            "handle_request",
+            lambda _, request: transport.handle_request(request),
+        )
+
+    yield install
+    _cached_forecast.cache_clear()
+
+
+def _forecast_response(body, status="insufficient_data"):
+    has_prediction = status in ("ok", "partial")
+    has_seasonality = status == "ok"
+    last_week = date.fromisoformat(body["series"][-1]["period"])
+    points = [
+        {
+            "period": (last_week + timedelta(weeks=week)).isoformat(),
+            "index": 66.0,
+            "lo": 60.0,
+            "hi": 72.0,
+        }
+        for week in range(1, body["horizon"] + 1)
+    ]
+    return {
+        "model_version": "fc-test",
+        "status": status,
+        "history": [
+            {
+                "period": week["period"],
+                "n": week["n"],
+                "index": 50 * (1 + week["score_sum"] / week["n"]) if week["n"] else None,
+                "trend": 65.0 if has_prediction else None,
+                "seasonal": -1.5 if has_seasonality else None,
+            }
+            for week in body["series"]
+        ],
+        "trend": {
+            "available": has_prediction,
+            "direction": "up" if has_prediction else None,
+            "change_per_period": 0.4 if has_prediction else None,
+            "reason": None if has_prediction else "too_sparse",
+        },
+        "seasonality": {
+            "available": has_seasonality,
+            "period": 52 if has_seasonality else None,
+            "reason": None if has_seasonality else "history_too_short",
+        },
+        "forecast": {
+            "available": has_prediction,
+            "model": "test" if has_prediction else None,
+            "points": points if has_prediction else [],
+            "reason": None if has_prediction else "history_too_short",
+        },
+    }
+
+
+def test_forecast_extends_history_with_same_filters(review_api, review_db, sources, forecast_ml):
+    csv_id, parser_id, foreign_id = sources
+    for source_id, score in ((csv_id, 0.75), (parser_id, 0.25), (foreign_id, -1.0)):
+        review = Review(
+            source_id=source_id,
+            date=date(2026, 9, 21),
+            text="Ранний отзыв",
+            dedup_key="early-review",
+        )
+        review_db.add(review)
+        review_db.flush()
+        review_db.add(ReviewSentiment(review_id=review.id, status="done", score=score))
+    review_db.commit()
+    requests = []
+
+    def respond(request):
+        assert request.method == "POST"
+        assert request.url.path == "/v1/forecast"
+        assert not review_db.in_transaction()
+        body = json.loads(request.content)
+        requests.append(body)
+        return httpx.Response(200, json=_forecast_response(body))
+
+    forecast_ml(respond)
+    dashboard = _dashboard(
+        review_api,
+        **PERIOD,
+        point_ids=[CSV_POINT, FOREIGN_POINT],
+        source_ids=[csv_id, parser_id, foreign_id],
+    )
+
+    series = requests[0]["series"]
+    assert requests == [{"granularity": "week", "horizon": 4, "interval": 0.8, "series": series}]
+    assert len(series) == 12
+    assert series[0] == {"period": "2026-09-21", "n": 1, "score_sum": 0.75}
+    assert series[1] == {"period": "2026-09-28", "n": 0, "score_sum": 0.0}
+    assert series[-3:] == [
+        {"period": "2026-11-23", "n": 3, "score_sum": 1.0},
+        {"period": "2026-11-30", "n": 2, "score_sum": -1.0},
+        {"period": "2026-12-07", "n": 0, "score_sum": 0.0},
+    ]
+    assert dashboard["kpis"]["reviews_count"] == 7
+    assert dashboard["kpis"]["satisfaction_index"] == 62.5
+    assert dashboard["weekly"][0]["processed_reviews_count"] == 2
+    forecast = dashboard["forecast"]
+    assert forecast["status"] == "insufficient_data"
+    assert forecast["trend"]["reason"] == "too_sparse"
+    assert forecast["prediction"]["points"] == []
+    assert forecast["history"] == [
+        {"period": "2026-11-23", "n": 2, "index": 100.0, "trend": None, "seasonal": None},
+        {"period": "2026-11-30", "n": 2, "index": 25.0, "trend": None, "seasonal": None},
+        {"period": "2026-12-07", "n": 0, "index": None, "trend": None, "seasonal": None},
+    ]
+
+
+@pytest.mark.parametrize("status", ["ok", "partial"])
+def test_forecast_returns_available_curves_and_interval(review_api, sources, forecast_ml, status):
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["series"][0]["period"] == "2024-12-02"
+        assert body["series"][-1]["period"] == "2026-12-07"
+        assert body["series"][-1]["n"] == 0  # Отзыв от 13 декабря за пределами выборки.
+        return httpx.Response(200, json=_forecast_response(body, status))
+
+    forecast_ml(respond)
+    dashboard = _dashboard(review_api, date_from="2024-12-03", date_to="2026-12-11")
+    forecast = dashboard["forecast"]
+    assert forecast["status"] == status
+    assert forecast["model_version"] == "fc-test"
+    assert forecast["trend"]["direction"] == "up"
+    assert forecast["seasonality"]["available"] is (status == "ok")
+    assert forecast["history"][-2]["trend"] == 65.0
+    assert forecast["history"][-2]["seasonal"] == (-1.5 if status == "ok" else None)
+    assert forecast["prediction"]["available"] is True
+    assert [point["period"] for point in forecast["prediction"]["points"]] == [
+        "2026-12-14",
+        "2026-12-21",
+        "2026-12-28",
+        "2027-01-04",
+    ]
+    assert forecast["prediction"]["points"][0] == {
+        "period": "2026-12-14",
+        "index": 66.0,
+        "lo": 60.0,
+        "hi": 72.0,
+    }
+
+
+@pytest.mark.parametrize("issue", ["timeout", "http", "json", "history", "interval", "future"])
+def test_forecast_failure_preserves_facts_and_can_recover(review_api, sources, forecast_ml, issue):
+    requests = 0
+
+    def respond(request):
+        nonlocal requests
+        requests += 1
+        if requests == 1:
+            if issue == "timeout":
+                raise httpx.ReadTimeout("ML не ответил", request=request)
+            if issue == "http":
+                return httpx.Response(503)
+            if issue == "json":
+                return httpx.Response(200, content=b"not json")
+        body = _forecast_response(json.loads(request.content), "partial")
+        if requests == 1:
+            if issue == "history":
+                body["history"].pop()
+            if issue == "interval":
+                body["forecast"]["points"][0]["lo"] = 80.0
+            if issue == "future":
+                body["forecast"]["points"][0]["period"] = body["history"][-1]["period"]
+        return httpx.Response(200, json=body)
+
+    forecast_ml(respond)
+    failed = _dashboard(review_api, **PERIOD)
+    unavailable = failed.pop("forecast")
+    assert unavailable["status"] == "error"
+    assert unavailable["reason"] == "ml_unavailable"
+    assert unavailable["history"][0]["index"] == 100.0
+    assert unavailable["history"][0]["trend"] is None
+    assert all(
+        not unavailable[name]["available"] for name in ("trend", "seasonality", "prediction")
+    )
+
+    recovered = _dashboard(review_api, **PERIOD)
+    assert recovered.pop("forecast")["status"] == "partial"
+    assert recovered == failed
+    assert requests == 2
+
+
+def test_forecast_cache_uses_filters_and_the_latest_aggregates(
+    review_api, review_db, sources, forecast_ml
+):
+    csv_id, parser_id, _ = sources
+    series = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        series.append(body["series"])
+        return httpx.Response(200, json=_forecast_response(body))
+
+    forecast_ml(respond)
+    _dashboard(review_api, **PERIOD, source_ids=[csv_id, parser_id])
+    _dashboard(review_api, **PERIOD, source_ids=[parser_id, csv_id, csv_id])
+    assert len(series) == 1
+
+    review_id = review_db.scalar(select(Review.id).where(Review.text == "Позитив"))
+    review_db.get(ReviewSentiment, review_id).score = 0.5
+    review_db.commit()
+    _dashboard(review_api, **PERIOD, source_ids=[csv_id, parser_id])
+    assert len(series) == 2
+    assert series[1][-3]["score_sum"] == series[0][-3]["score_sum"] - 0.5
+
+
+def test_forecast_sends_empty_week_at_lower_date_boundary(review_api, forecast_ml):
+    def respond(request):
+        body = json.loads(request.content)
+        assert body["series"] == [{"period": "0001-01-01", "n": 0, "score_sum": 0.0}]
+        return httpx.Response(200, json=_forecast_response(body))
+
+    forecast_ml(respond)
+    dashboard = _dashboard(review_api, date_to="0001-01-02")
+    assert dashboard["kpis"]["reviews_count"] == 0
+    assert dashboard["forecast"]["status"] == "insufficient_data"
+    assert dashboard["forecast"]["history"][0]["index"] is None
 
 
 def test_dashboard_aggregates_multiple_imports_and_a_parser_source(review_api, sources):

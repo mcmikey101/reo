@@ -2,6 +2,7 @@ from datetime import date
 
 from pydantic import BaseModel
 
+from app.schemas.forecast import DashboardForecast
 from app.schemas.imports import SentimentCounts
 from app.schemas.review_selection import ReviewSelection
 
@@ -27,3 +28,4 @@ class Dashboard(BaseModel):
     kpis: DashboardKpis
     sentiment_counts: SentimentCounts
     weekly: list[DashboardWeek]
+    forecast: DashboardForecast

@@ -527,6 +527,8 @@ date,text,rating
 
 `GET /dashboard` возвращает KPI, распределение тональности и недельный ряд по одной выборке отзывов текущей организации. Результаты охватывают все подходящие отзывы из CSV и с площадок. Расчёт использует сохранённые результаты анализа.
 
+Дополнительный блок `forecast` описан в [разделе 9](#9-прогноз-на-дашборде-reo-49).
+
 | Параметр запроса | Тип | По умолчанию |
 |---|---|---|
 | `point_ids` | UUID точки, параметр можно повторять | Все точки организации |
@@ -548,7 +550,7 @@ date,text,rating
 | `sentiment_counts` | Число результатов `done` по каждой метке: `positive`, `neutral`, `negative` |
 | `weekly` | Все календарные недели, пересекающие период, в порядке возрастания. `week_start` — дата понедельника. `processed_reviews_count` и `score_sum` учитывают только обработанные отзывы внутри выбранных дат, даже если неделя входит в период частично. Для недели без таких отзывов оба числа равны нулю |
 
-Пример ответа для периода из примера выше:
+Фактические поля ответа для периода из примера выше:
 
 ```json
 {
@@ -576,7 +578,7 @@ date,text,rating
 }
 ```
 
-Пример пустой выборки за 14 декабря:
+Фактические поля ответа для пустой выборки за 14 декабря:
 
 ```json
 {
@@ -663,3 +665,115 @@ date,text,rating
 ```
 
 Если `offset` за пределами выборки, `items` пуст, а `total` по-прежнему содержит число отзывов после фильтрации.
+
+## 9. Прогноз на дашборде (REO-49)
+
+`GET /dashboard` дополнительно возвращает объект `forecast`. Прогноз строится для индекса удовлетворённости с шагом в одну неделю, горизонтом четыре недели и уровнем доверительного интервала 80%. Каждая неделя обозначается датой её понедельника. Первая прогнозная точка приходится на понедельник после недели, в которую попадает `date_to`.
+
+### История для модели
+
+- Для расчёта берутся отзывы той же организации, точек и источников, что и для фактических показателей дашборда. Конец истории всегда равен `date_to` включительно.
+- Если выбранный период пересекает меньше 12 календарных недель, к истории добавляются более ранние недели до понедельника 12-й недели, считая назад от недели `date_to`. Начало ограничено датой `0001-01-01`. Если выбранный период пересекает 12 недель или больше, история начинается с запрошенной даты `date_from`. На неполной последней неделе учитываются данные по `date_to` включительно.
+- Ряд для ML включает все недели истории, в том числе пустые. Для недели без отзывов с результатом `done` и сохранённым `score` передаются `n: 0` и `score_sum: 0.0`. Доступность тренда, сезонности и прогноза определяет модель по фактической истории.
+- `filters`, `kpis`, `sentiment_counts` и `weekly` рассчитаны за исходный период. `forecast.history` содержит те же недели, что и `weekly`. Поля `n` и `index` в нём отражают фактические показатели за выбранный период, в том числе на неполной первой неделе. Значения `trend` и `seasonal` рассчитаны моделью по истории с учётом расширения.
+
+Например, для `date_from=2026-11-24&date_to=2026-12-06` модель получает данные с 14 сентября по 6 декабря включительно. На графике видны две недели факта с понедельниками 23 и 30 ноября. Фактический показатель первой недели учитывает отзывы начиная с 24 ноября. Прогноз начинается с 7 декабря.
+
+### Поля `forecast`
+
+| Поле | Правило |
+|---|---|
+| `status` | `ok` — доступны все компоненты, `partial` — доступны отдельные компоненты, `insufficient_data` — модель сообщила о нехватке данных, `error` — прогноз временно недоступен |
+| `model_version` | Версия расчёта из ответа ML или `null` при `error` |
+| `reason` | `ml_unavailable` при `error`, иначе `null` |
+| `history[]` | `period`, `n`, фактический `index`, значение `trend` и сезонная поправка `seasonal` в пунктах индекса. `index` равен `null` при `n = 0`. Недоступные `trend` и `seasonal` равны `null` |
+| `trend` | `available`, `direction` (`up`, `down`, `flat` или `null`), `change_per_period` в пунктах индекса за неделю и `reason` |
+| `seasonality` | `available`, `period` в неделях (или `null`) и `reason` |
+| `prediction` | `available`, `points[]`, `reason`, `model`. Точка содержит `period`, `index`, `lo` и `hi`. Границы интервала включают прогнозное значение в пределах 0–100. При недоступном прогнозе `points` пуст, `model` равен `null`. Идентификатор модели предназначен для диагностики |
+
+`reason` у компоненты берётся из ответа модели, например `history_too_short` или `too_sparse`. Для доступной компоненты `reason` равен `null`. При таймауте, ошибке HTTP или некорректном ответе ML дашборд возвращает `200 OK`, все фактические данные и `forecast.status: error`. У всех трёх компонент `available: false`, `reason: ml_unavailable`. В `forecast.history` остаются даты, объём и фактический индекс. Таймаут соединения с ML составляет одну секунду, таймаут чтения — две секунды. Повторный запрос дашборда после сбоя снова обращается к ML.
+
+### Примеры
+
+Ответ для периода из примера выше с доступным трендом и прогнозом:
+
+```json
+{
+  "filters": {
+    "point_ids": [],
+    "source_ids": [],
+    "date_from": "2026-11-24",
+    "date_to": "2026-12-06"
+  },
+  "kpis": {
+    "reviews_count": 5,
+    "processed_reviews_count": 4,
+    "satisfaction_index": 62.5,
+    "average_rating": 4.0,
+    "ratings_count": 4,
+    "positive_share_pct": 50.0,
+    "negative_share_pct": 25.0
+  },
+  "sentiment_counts": {"positive": 2, "neutral": 1, "negative": 1},
+  "weekly": [
+    {"week_start": "2026-11-23", "processed_reviews_count": 2, "score_sum": 1.0},
+    {"week_start": "2026-11-30", "processed_reviews_count": 2, "score_sum": 0.0}
+  ],
+  "forecast": {
+    "status": "partial",
+    "model_version": "fc-0.1",
+    "reason": null,
+    "history": [
+      {"period": "2026-11-23", "n": 2, "index": 75.0, "trend": 63.0, "seasonal": null},
+      {"period": "2026-11-30", "n": 2, "index": 50.0, "trend": 63.5, "seasonal": null}
+    ],
+    "trend": {"available": true, "direction": "up", "change_per_period": 0.5, "reason": null},
+    "seasonality": {"available": false, "period": null, "reason": "history_too_short"},
+    "prediction": {
+      "available": true,
+      "model": "ARIMA(1,1,0)",
+      "points": [
+        {"period": "2026-12-07", "index": 64.0, "lo": 58.0, "hi": 70.0},
+        {"period": "2026-12-14", "index": 64.5, "lo": 57.0, "hi": 72.0},
+        {"period": "2026-12-21", "index": 65.0, "lo": 56.0, "hi": 74.0},
+        {"period": "2026-12-28", "index": 65.5, "lo": 55.0, "hi": 76.0}
+      ],
+      "reason": null
+    }
+  }
+}
+```
+
+Блок `forecast` при нехватке истории:
+
+```json
+{
+  "status": "insufficient_data",
+  "model_version": "fc-0.1",
+  "reason": null,
+  "history": [
+    {"period": "2026-11-23", "n": 0, "index": null, "trend": null, "seasonal": null},
+    {"period": "2026-11-30", "n": 2, "index": 50.0, "trend": null, "seasonal": null}
+  ],
+  "trend": {"available": false, "direction": null, "change_per_period": null, "reason": "too_sparse"},
+  "seasonality": {"available": false, "period": null, "reason": "history_too_short"},
+  "prediction": {"available": false, "model": null, "points": [], "reason": "history_too_short"}
+}
+```
+
+Блок `forecast` при временном сбое ML:
+
+```json
+{
+  "status": "error",
+  "model_version": null,
+  "reason": "ml_unavailable",
+  "history": [
+    {"period": "2026-11-23", "n": 2, "index": 75.0, "trend": null, "seasonal": null},
+    {"period": "2026-11-30", "n": 2, "index": 50.0, "trend": null, "seasonal": null}
+  ],
+  "trend": {"available": false, "direction": null, "change_per_period": null, "reason": "ml_unavailable"},
+  "seasonality": {"available": false, "period": null, "reason": "ml_unavailable"},
+  "prediction": {"available": false, "model": null, "points": [], "reason": "ml_unavailable"}
+}
+```

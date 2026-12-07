@@ -206,7 +206,7 @@ score(отзыв)   = p_pos − p_neg                          ∈ [−1; 1]
 
 ### `POST /v1/forecast`
 
-Строит тренд, сезонность и прогноз индекса для ряда текущей выборки. Вызывается при открытии дашборда или смене выборки. Ответ бэкенд кэширует по ключу «параметры выборки + время последнего обновления агрегатов» и повторно не запрашивает, пока данные не изменились.
+Строит тренд, сезонность и прогноз индекса для ряда текущей выборки. В REO-49 дашборд передаёт недельный ряд по правилам [контракта API](api-contract.md#9-прогноз-на-дашборде-reo-49). Бэкенд кэширует успешный ответ в процессе API на срок до пяти минут. Ключ включает организацию, фильтры, параметры прогноза и недельный ряд. При ошибке ML дашборд возвращает фактические данные сразу после первой попытки, повторы с паузами из раздела 1 к этому вызову не применяются.
 
 **Запрос**
 
@@ -241,7 +241,7 @@ score(отзыв)   = p_pos − p_neg                          ∈ [−1; 1]
 |---|---|---|
 | `model_version` | string | Версия модуля прогноза |
 | `status` | string | `ok` — всё доступно; `partial` — часть компонент недоступна; `insufficient_data` — недоступны тренд и прогноз |
-| `history[]` | массив | По одному элементу на каждый период запроса |
+| `history[]` | массив | По одному элементу на каждый период запроса, в том же порядке и с тем же `n` |
 | `history[].period` | date | Период |
 | `history[].n` | int | Число отзывов |
 | `history[].index` | number \| null | Индекс периода; `null` при `n = 0` |
@@ -254,28 +254,21 @@ score(отзыв)   = p_pos − p_neg                          ∈ [−1; 1]
 | `seasonality.period` | int \| null | Длина сезона в периодах: 52 для недель, 7 для дней |
 | `forecast.available` | bool | Доступен ли прогноз |
 | `forecast.model` | string \| null | Описание модели, например `ARIMA(1,1,0)` — для отладки, пользователю не показываем |
-| `forecast.points[]` | массив | `period`, `index`, `lo`, `hi`. Границы интервала обрезаны до [0; 100] |
+| `forecast.points[]` | массив | `period`, `index`, `lo`, `hi`. Точки идут подряд с периода после конца входного ряда. Границы интервала обрезаны до [0; 100] и включают `index` |
 | `*.reason` | string \| null | Причина недоступности компоненты (коды ниже) |
 
 ```json
 {
   "model_version": "fc-0.1",
-  "status": "partial",
+  "status": "insufficient_data",
   "history": [
-    {"period": "2026-09-07", "n": 23, "index": 70.4, "trend": 68.9, "seasonal": null},
-    {"period": "2026-09-14", "n": 0,  "index": null, "trend": 69.3, "seasonal": null},
-    {"period": "2026-09-21", "n": 31, "index": 72.9, "trend": 69.7, "seasonal": null}
+    {"period": "2026-09-07", "n": 23, "index": 70.4, "trend": null, "seasonal": null},
+    {"period": "2026-09-14", "n": 0, "index": null, "trend": null, "seasonal": null},
+    {"period": "2026-09-21", "n": 31, "index": 72.9, "trend": null, "seasonal": null}
   ],
-  "trend": {"available": true, "direction": "up", "change_per_period": 0.4, "reason": null},
+  "trend": {"available": false, "direction": null, "change_per_period": null, "reason": "history_too_short"},
   "seasonality": {"available": false, "period": null, "reason": "history_too_short"},
-  "forecast": {
-    "available": true,
-    "model": "ARIMA(1,1,0)",
-    "points": [
-      {"period": "2026-11-09", "index": 71.2, "lo": 64.0, "hi": 78.3}
-    ],
-    "reason": null
-  }
+  "forecast": {"available": false, "model": null, "points": [], "reason": "history_too_short"}
 }
 ```
 

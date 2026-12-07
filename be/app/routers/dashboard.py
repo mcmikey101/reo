@@ -12,5 +12,5 @@ router = APIRouter(prefix="/dashboard", tags=["dashboard"])
 
 @router.get("")
 def dashboard(scope: Scope, params: Annotated[ReviewSelectionParams, Query()]) -> Dashboard:
-    """Показатели и недельный ряд по общей выборке отзывов."""
+    """Показатели, недельный ряд и прогноз по общей выборке отзывов."""
     return get_dashboard(scope, params)

@@ -222,6 +222,57 @@ def test_forecast_extends_history_with_same_filters(review_api, review_db, sourc
     ]
 
 
+@pytest.mark.parametrize(("older_week", "expected_weeks"), [(12, 13), (29, 12)])
+def test_forecast_extends_short_history_only_when_dense_enough(
+    review_api, review_db, sources, forecast_ml, older_week, expected_weeks
+):
+    _, parser_id, _ = sources
+    last_monday = date(2026, 12, 7)
+    for offset in (1, *range(3, 12), older_week):
+        review = Review(
+            source_id=parser_id,
+            date=last_monday - timedelta(weeks=offset),
+            text="Ранний обработанный отзыв",
+            dedup_key=f"early-{offset}",
+            external_id=f"early-{offset}",
+        )
+        review_db.add(review)
+        review_db.flush()
+        review_db.add(ReviewSentiment(review_id=review.id, status="done", score=0.5))
+    review_db.commit()
+    requests = []
+
+    def respond(request):
+        body = json.loads(request.content)
+        requests.append(body)
+        response = _forecast_response(body, "partial")
+        if sum(week["n"] > 0 for week in body["series"]) < 12:
+            response["forecast"] = {
+                "available": False,
+                "model": None,
+                "points": [],
+                "reason": "history_too_short",
+            }
+        return httpx.Response(200, json=response)
+
+    forecast_ml(respond)
+    dashboard = _dashboard(
+        review_api, date_from="2026-12-07", date_to="2026-12-13", source_ids=[parser_id]
+    )
+
+    (request,) = requests
+    series = request["series"]
+    assert len(series) == expected_weeks
+    assert series[0]["period"] == (last_monday - timedelta(weeks=expected_weeks - 1)).isoformat()
+    assert series[-3] == {"period": "2026-11-23", "n": 0, "score_sum": 0.0}
+    assert sum(week["n"] > 0 for week in series) == expected_weeks - 1
+    assert dashboard["forecast"]["prediction"]["available"] is (older_week == 12)
+    assert dashboard["kpis"]["reviews_count"] == 1
+    assert dashboard["weekly"] == [
+        {"week_start": "2026-12-07", "processed_reviews_count": 1, "score_sum": 0.5}
+    ]
+
+
 @pytest.mark.parametrize("status", ["ok", "partial"])
 def test_forecast_returns_available_curves_and_interval(review_api, sources, forecast_ml, status):
     def respond(request):
@@ -335,6 +386,31 @@ def test_forecast_sends_empty_week_at_lower_date_boundary(review_api, forecast_m
     assert dashboard["kpis"]["reviews_count"] == 0
     assert dashboard["forecast"]["status"] == "insufficient_data"
     assert dashboard["forecast"]["history"][0]["index"] is None
+
+
+def test_forecast_reports_date_limit_without_calling_ml(review_api, review_db, forecast_ml):
+    source_id = _parser_review(review_db, PARSER_POINT, score=0.5)
+    review = review_db.scalar(select(Review).where(Review.source_id == source_id))
+    review.date = date.max
+    review_db.commit()
+
+    def unexpected_request(request):
+        pytest.fail(f"Недопустимый горизонт отправлен в ML: {request.url}")
+
+    forecast_ml(unexpected_request)
+    dashboard = _dashboard(review_api, date_from="9999-12-28", date_to="9999-12-31")
+
+    assert dashboard["kpis"]["reviews_count"] == 1
+    forecast = dashboard["forecast"]
+    assert forecast["status"] == "error"
+    assert forecast["reason"] == "forecast_date_out_of_range"
+    assert forecast["history"] == [
+        {"period": "9999-12-27", "n": 1, "index": 75.0, "trend": None, "seasonal": None}
+    ]
+    for component in ("trend", "seasonality", "prediction"):
+        assert forecast[component]["available"] is False
+        assert forecast[component]["reason"] == "forecast_date_out_of_range"
+    assert forecast["prediction"]["points"] == []
 
 
 def test_dashboard_aggregates_multiple_imports_and_a_parser_source(review_api, sources):

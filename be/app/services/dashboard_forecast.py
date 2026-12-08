@@ -1,5 +1,5 @@
 import logging
-from datetime import date
+from datetime import date, timedelta
 from functools import lru_cache
 from time import monotonic
 from uuid import UUID
@@ -9,6 +9,7 @@ from app.config import get_settings
 from app.schemas.dashboard import DashboardWeek
 from app.schemas.forecast import (
     DashboardForecast,
+    DashboardForecastError,
     ForecastHistoryPoint,
     ForecastPrediction,
     ForecastRequest,
@@ -39,6 +40,9 @@ def get_dashboard_forecast(
     weekly: list[DashboardWeek],
     request: ForecastRequest,
 ) -> DashboardForecast:
+    if date.max - request.series[-1].period < timedelta(weeks=request.horizon):
+        return _unavailable_forecast(weekly, "forecast_date_out_of_range")
+
     selection_key = (
         organization_id,
         tuple(sorted(set(selection.point_ids))),
@@ -55,14 +59,7 @@ def get_dashboard_forecast(
         )
     except ml.ForecastError as exc:
         logger.warning("Не удалось получить прогноз для дашборда: %s", exc)
-        return DashboardForecast(
-            status="error",
-            reason="ml_unavailable",
-            history=_visible_history(weekly, {}),
-            trend=ForecastTrend(available=False, reason="ml_unavailable"),
-            seasonality=ForecastSeasonality(available=False, reason="ml_unavailable"),
-            prediction=ForecastPrediction(available=False, reason="ml_unavailable", points=[]),
-        )
+        return _unavailable_forecast(weekly, "ml_unavailable")
 
     return DashboardForecast(
         status=forecast.status,
@@ -71,6 +68,19 @@ def get_dashboard_forecast(
         trend=forecast.trend,
         seasonality=forecast.seasonality,
         prediction=forecast.forecast,
+    )
+
+
+def _unavailable_forecast(
+    weekly: list[DashboardWeek], reason: DashboardForecastError
+) -> DashboardForecast:
+    return DashboardForecast(
+        status="error",
+        reason=reason,
+        history=_visible_history(weekly, {}),
+        trend=ForecastTrend(available=False, reason=reason),
+        seasonality=ForecastSeasonality(available=False, reason=reason),
+        prediction=ForecastPrediction(available=False, reason=reason, points=[]),
     )
 
 

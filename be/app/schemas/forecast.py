@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, FiniteFloat, model_validator
 
 ForecastStatus = Literal["ok", "partial", "insufficient_data"]
+DashboardForecastError = Literal["ml_unavailable", "forecast_date_out_of_range"]
 IndexValue = Annotated[FiniteFloat, Field(ge=0, le=100)]
 
 
@@ -77,7 +78,7 @@ class MlForecast(BaseModel):
 class DashboardForecast(BaseModel):
     status: ForecastStatus | Literal["error"]
     model_version: str | None = None
-    reason: Literal["ml_unavailable"] | None = None
+    reason: DashboardForecastError | None = None
     history: list[ForecastHistoryPoint]
     trend: ForecastTrend
     seasonality: ForecastSeasonality

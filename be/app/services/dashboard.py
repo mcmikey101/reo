@@ -1,7 +1,7 @@
 from datetime import date
 from math import fsum
 
-from sqlalchemy import Date, DateTime, cast, func
+from sqlalchemy import Date, DateTime, and_, cast, func, or_
 
 from app.models import Review, ReviewSentiment
 from app.schemas.dashboard import Dashboard, DashboardKpis, DashboardWeek
@@ -20,15 +20,31 @@ def _monday_ordinal(day: date) -> int:
     return day.toordinal() - day.weekday()
 
 
+def _extend_forecast_history(
+    history_start: date, latest_monday: date, populated_weeks: list[date]
+) -> date:
+    for populated_count, week in enumerate(populated_weeks, 1):
+        if week < history_start:
+            calendar_weeks = (latest_monday - week).days // 7 + 1
+            # ML считает ряд слишком разреженным, если больше половины недель пустые.
+            if 2 * populated_count < calendar_weeks:
+                continue
+            history_start = week
+        if populated_count >= MIN_FORECAST_WEEKS:
+            break
+    return history_start
+
+
 def get_dashboard(scope: OrgScope, params: ReviewSelectionParams) -> Dashboard:
     selection = params.resolve_selection()
     first_monday = _monday_ordinal(selection.date_from)
     latest_monday = _monday_ordinal(selection.date_to)
-    oldest_monday = max(1, latest_monday - 7 * (MIN_FORECAST_WEEKS - 1))
-    history_start = (
-        date.fromordinal(oldest_monday) if first_monday > oldest_monday else selection.date_from
+    oldest_monday = latest_monday - 7 * (MIN_FORECAST_WEEKS - 1)
+    short_period = first_monday > oldest_monday
+    history_start = date.fromordinal(max(1, oldest_monday)) if short_period else selection.date_from
+    history_selection = (
+        selection.model_copy(update={"date_from": date.min}) if short_period else selection
     )
-    history_selection = selection.model_copy(update={"date_from": history_start})
 
     review_timestamp = cast(Review.date, DateTime)
     week_start = cast(func.date_trunc("week", review_timestamp), Date).label("week_start")
@@ -63,10 +79,23 @@ def get_dashboard(scope: OrgScope, params: ReviewSelectionParams) -> Dashboard:
         )
         .group_by("week_start")
     )
+    if short_period:
+        statement = statement.where(
+            or_(
+                Review.date >= history_start,
+                and_(done, ReviewSentiment.score.is_not(None)),
+            )
+        ).order_by(week_start.desc())
 
     rows = scope.db.execute(statement).all()
     # Завершаем транзакцию чтения, чтобы ожидание ML не занимало соединение с БД.
     scope.db.rollback()
+    if short_period:
+        history_start = _extend_forecast_history(
+            history_start,
+            date.fromordinal(latest_monday),
+            [row.week_start for row in rows if row.forecast_count],
+        )
     sentiment_counts = SentimentCounts(
         positive=sum(row.positive for row in rows),
         neutral=sum(row.neutral for row in rows),

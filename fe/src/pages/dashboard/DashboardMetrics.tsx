@@ -1,58 +1,11 @@
-import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { selectionParams, type Dashboard } from '../../api/dashboard'
-import { buttonClass } from '../../components/button'
+import { WeeklyChart } from './WeeklyChart'
 
 const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 1 })
 const panel = 'min-w-0 rounded-sheet border border-line bg-surface p-4 sm:p-5'
-const dateLabel = (date: string) => date.slice(8, 10) + '.' + date.slice(5, 7)
 const display = (value: number | null, unit = '') => value === null ? '—' : number.format(value) + unit
-
-function WeeklyChart({ weekly, reviewLink }: Pick<Dashboard, 'weekly'> & {
-  reviewLink: (filters?: Record<string, string>) => string
-}) {
-  const [table, setTable] = useState(false)
-  const series = weekly.map(w => ({
-    week: w.week_start, count: w.processed_reviews_count,
-    index: w.processed_reviews_count ? 50 * (1 + w.score_sum / w.processed_reviews_count) : null,
-  }))
-  function weekLink(date: string) {
-    const end = new Date(date + 'T00:00:00Z')
-    end.setUTCDate(end.getUTCDate() + 6)
-    return reviewLink({ chart_date_from: date, chart_date_to: end.toISOString().slice(0, 10) })
-  }
-  return <section className={panel} aria-label="Недельная динамика">
-    <header className="mb-5 flex flex-wrap items-start justify-between gap-3">
-      <div><h2 className="text-widget">Индекс удовлетворённости</h2><p className="mt-1 text-small text-ink-2">По неделям · шкала от 0 до 100</p></div>
-      <button className={buttonClass({ size: 's' })} onClick={() => setTable(!table)}>{table ? 'Показать график' : 'Показать таблицей'}</button>
-    </header>
-    {table ? <div className="max-h-72 overflow-auto"><table className="w-full text-left text-small tabular-nums">
-      <thead><tr><th>Начало недели</th><th>Обработано</th><th>Индекс</th></tr></thead>
-      <tbody>{series.map(w => <tr key={w.week} className="border-t border-line"><td className="py-2"><Link className="underline" to={weekLink(w.week)} preventScrollReset>{w.week}</Link></td><td>{w.count}</td><td>{display(w.index)}</td></tr>)}</tbody>
-    </table></div> : series.some(w => w.index !== null) ? (
-      <figure className="flex gap-3" aria-label="Индекс по неделям. Точные значения доступны в таблице.">
-        <div aria-hidden className="flex h-40 flex-col justify-between text-axis text-ink-3"><span>100</span><span>50</span><span>0</span></div>
-        <div className="min-w-0 flex-1 overflow-x-auto pb-2">
-          <div className="relative flex w-max min-w-full">
-            <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 flex h-40 flex-col justify-between">
-              {[0, 1, 2].map(n => <div key={n} className="border-t border-line" />)}
-            </div>
-            {series.map(w => <Link key={w.week} to={weekLink(w.week)} className="relative min-w-16 flex-1 rounded-ctl px-1 text-center hover:bg-hover" preventScrollReset
-              aria-label={'Отзывы за неделю с ' + w.week}
-              title={w.week + ' · ' + display(w.index) + ' · обработано ' + w.count}>
-              <div className="flex h-40 items-end justify-center">
-                {w.index === null ? <span className="text-ink-3">—</span> :
-                  <div className="min-h-px w-7 max-w-full rounded-t bg-accent" style={{ height: w.index + '%' }} />}
-              </div>
-              <span className="mt-2 block text-axis text-ink-2">{dateLabel(w.week)}</span>
-            </Link>)}
-          </div>
-        </div>
-      </figure>
-    ) : <p className="py-8 text-center text-small text-ink-2">За этот период нет обработанных отзывов с индексом.</p>}
-  </section>
-}
 
 export function DashboardMetrics({ data }: { data: Dashboard }) {
   const k = data.kpis
@@ -84,7 +37,7 @@ export function DashboardMetrics({ data }: { data: Dashboard }) {
       </div>)}
     </dl>
     <div className="grid gap-4 xl:grid-cols-[2fr_1fr]">
-      <WeeklyChart weekly={data.weekly} reviewLink={reviewLink} />
+      <WeeklyChart weekly={data.weekly} forecast={data.forecast} reviewLink={reviewLink} />
       <section className={panel} aria-label="Распределение тональности">
         <h2 className="text-widget">Тональность отзывов</h2>
         <div aria-hidden className="my-5 flex h-3 overflow-hidden rounded-full bg-surface-2">

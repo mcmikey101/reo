@@ -1,0 +1,104 @@
+import { useQuery } from '@tanstack/react-query'
+
+import { ApiError, apiGet } from './client'
+
+export interface Selection {
+  point_ids: string[]
+  source_ids: string[]
+  date_from: string
+  date_to: string
+}
+
+export function readSelection(params: URLSearchParams): Selection {
+  const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow' }).format(new Date())
+  const end = params.get('date_to') || today
+  const start = new Date(end + 'T00:00:00Z')
+  start.setUTCDate(start.getUTCDate() - 29)
+  return {
+    point_ids: [...new Set(params.getAll('point_ids'))],
+    source_ids: [...new Set(params.getAll('source_ids'))],
+    date_from: params.get('date_from') || (Number.isFinite(start.getTime()) ? start.toISOString().slice(0, 10) : ''),
+    date_to: end,
+  }
+}
+
+export function selectionParams(selection: Selection) {
+  const params = new URLSearchParams({ date_from: selection.date_from, date_to: selection.date_to })
+  for (const id of selection.point_ids) params.append('point_ids', id)
+  for (const id of selection.source_ids) params.append('source_ids', id)
+  return params
+}
+
+export interface Dashboard {
+  filters: Selection
+  kpis: {
+    reviews_count: number
+    processed_reviews_count: number
+    satisfaction_index: number | null
+    average_rating: number | null
+    ratings_count: number
+    positive_share_pct: number | null
+    negative_share_pct: number | null
+  }
+  sentiment_counts: { positive: number; neutral: number; negative: number }
+  weekly: { week_start: string; processed_reviews_count: number; score_sum: number }[]
+}
+
+function invalidResponse() {
+  return new ApiError('API вернул данные в неожиданном формате', { kind: 'parse' })
+}
+
+const isCount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
+const nullableNumber = (n: unknown) => n === null || Number.isFinite(n)
+
+export function useDashboard(params: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['dashboard', params], enabled, retry: false,
+    queryFn: async ({ signal }) => {
+      const data = await apiGet('/dashboard?' + params, { signal }) as Dashboard | null
+      const k = data?.kpis
+      const counts = data?.sentiment_counts
+      if (!data || !k || !counts || !Array.isArray(data.filters?.point_ids) || !Array.isArray(data.filters.source_ids) ||
+        typeof data.filters.date_from !== 'string' || typeof data.filters.date_to !== 'string' ||
+        ![k.reviews_count, k.processed_reviews_count, k.ratings_count, counts.positive, counts.negative, counts.neutral].every(isCount) ||
+        ![k.satisfaction_index, k.average_rating, k.positive_share_pct, k.negative_share_pct].every(nullableNumber) ||
+        !Array.isArray(data.weekly) || !data.weekly.every(w => w && typeof w.week_start === 'string' &&
+          isCount(w.processed_reviews_count) && Number.isFinite(w.score_sum))) throw invalidResponse()
+      return data
+    },
+  })
+}
+
+export interface SourceOption { id: string; name: string; point_id: string }
+
+export function useDashboardSources() {
+  return useQuery({
+    queryKey: ['dashboard-source-options'], retry: false,
+    queryFn: async ({ signal }) => {
+      const sources: SourceOption[] = []
+      let offset = 0
+      for (;;) {
+        const page = await apiGet('/sources?limit=200&offset=' + offset, { signal }) as { items: SourceOption[]; total: number } | null
+        if (!page || !isCount(page.total) || !Array.isArray(page.items) ||
+          !page.items.every(s => s && typeof s.id === 'string' && typeof s.point_id === 'string' && typeof s.name === 'string')) throw invalidResponse()
+        sources.push(...page.items)
+        offset += page.items.length
+        if (offset >= page.total || !page.items.length) return sources
+      }
+    },
+  })
+}
+
+interface ReviewPreview { id: string; text: string | null; rating: number | null; date: string; point: { name: string } }
+
+export function useSelectedReviews(params: string) {
+  return useQuery({
+    queryKey: ['dashboard-reviews', params], retry: false,
+    queryFn: async ({ signal }) => {
+      const page = await apiGet('/reviews?' + params + '&limit=10', { signal }) as { items: ReviewPreview[]; total: number } | null
+      if (!page || !isCount(page.total) || !Array.isArray(page.items) || !page.items.every(r => r && typeof r.id === 'string' &&
+        typeof r.date === 'string' && typeof r.point?.name === 'string' && (r.text === null || typeof r.text === 'string') && nullableNumber(r.rating))) throw invalidResponse()
+      return page
+    },
+  })
+}

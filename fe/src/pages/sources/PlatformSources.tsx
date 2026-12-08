@@ -1,5 +1,5 @@
 import { LoaderCircle, MapPin, RefreshCw } from 'lucide-react'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../../api/client'
@@ -102,14 +102,22 @@ function PointSources({ pointId }: { pointId: string }) {
 
 export function PlatformSources({ initialPointId }: { initialPointId?: string }) {
   const points = usePoints('')
-  const [selectedId, setSelectedId] = useState(initialPointId)
+  const [selectedId, setSelectedId] = useState(() => {
+    if (initialPointId) return initialPointId
+    try { return sessionStorage.getItem('reo.sources.selectedPoint') ?? undefined } catch { return undefined }
+  })
   const listedPoints = points.data?.pages.flatMap((page) => page.items) ?? []
-  const needsLinkedPoint = initialPointId !== undefined && !points.isPending &&
-    !listedPoints.some((point) => point.id === initialPointId)
-  const linkedPoint = usePoint(needsLinkedPoint ? initialPointId : undefined)
+  const needsLinkedPoint = selectedId !== undefined && !points.isPending &&
+    !listedPoints.some((point) => point.id === selectedId)
+  const linkedPoint = usePoint(needsLinkedPoint ? selectedId : undefined)
   const items = linkedPoint.data ? [linkedPoint.data, ...listedPoints] : listedPoints
-  const defaultPointId = initialPointId ? '' : items[0]?.id ?? ''
+  const defaultPointId = initialPointId || (needsLinkedPoint && !linkedPoint.isError) ? '' : items[0]?.id ?? ''
   const pointId = items.find((point) => point.id === selectedId)?.id ?? defaultPointId
+  useEffect(() => {
+    if (pointId) {
+      try { sessionStorage.setItem('reo.sources.selectedPoint', pointId) } catch { /* Хранилище вкладки недоступно. */ }
+    }
+  }, [pointId])
   return (
     <section aria-labelledby="platform-title" className="max-w-4xl space-y-4 rounded-sheet border border-line bg-surface p-4 sm:p-6">
       <h2 id="platform-title" className="flex items-center gap-2 text-panel"><MapPin aria-hidden className="size-5" />Источники точки</h2>

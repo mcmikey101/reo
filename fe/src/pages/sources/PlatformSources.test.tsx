@@ -25,6 +25,16 @@ describe('Сбор отзывов с площадки', () => {
     })))
   })
 
+  it('возвращается с дашборда к выбранной точке', async () => {
+    const user = userEvent.setup()
+    renderApp('/sources')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Точка' }), otherPoint.id)
+    await user.click(screen.getByRole('link', { name: 'Дашборд' }))
+    await screen.findByRole('heading', { name: 'Дашборд' })
+    await user.click(screen.getByRole('link', { name: 'Источники' }))
+    expect(await screen.findByRole('combobox', { name: 'Точка' })).toHaveValue(otherPoint.id)
+  })
+
   it('подключает выбранную точку, отслеживает сбор и показывает реальные состояния обработки', async () => {
     const user = userEvent.setup()
     let connected = false

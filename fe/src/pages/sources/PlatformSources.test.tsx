@@ -15,6 +15,7 @@ const path = API_URL + '/sources'
 const base: Source = {
   id: 'source-1', point_id: demoImportPoint.id, name: 'Яндекс Карты', url: card, platform: 'yandex_maps',
   kind: 'parser', status: 'collecting', reviews_count: 0, last_collected_at: null, last_error: null,
+  analysis: { status: 'pending', error: null },
 }
 const list = (items: Source[]) => HttpResponse.json({ items, total: items.length, limit: 50, offset: 0 })
 
@@ -35,25 +36,19 @@ describe('Сбор отзывов с площадки', () => {
     expect(await screen.findByRole('combobox', { name: 'Точка' })).toHaveValue(otherPoint.id)
   })
 
-  it('подключает выбранную точку, отслеживает сбор и показывает реальные состояния обработки', async () => {
+  it('подключает выбранную точку и отслеживает сбор и автоматический анализ', async () => {
     const user = userEvent.setup()
     let connected = false
     const payload = vi.fn<(body: unknown) => void>()
-    const reviewQuery = vi.fn<(id: string | null, offset: string | null) => void>()
+    let collections = 0
     server.use(
       http.get(path, ({ request }) => list(connected && new URL(request.url).searchParams.get('point_id') === otherPoint.id
-        ? [{ ...base, point_id: otherPoint.id, status: 'ok', reviews_count: 4 }] : [])),
+        ? [{ ...base, point_id: otherPoint.id, status: 'ok', reviews_count: 4,
+          analysis: { status: ++collections === 1 ? 'running' : 'done', error: null } }] : [])),
       http.post(path, async ({ request }) => {
         payload(await request.json())
         connected = true
         return HttpResponse.json({ ...base, point_id: otherPoint.id }, { status: 201 })
-      }),
-      http.get(API_URL + '/reviews', ({ request }) => {
-        const query = new URL(request.url).searchParams
-        reviewQuery(query.get('source_ids'), query.get('offset'))
-        const offset = Number(query.get('offset'))
-        const states = offset ? ['pending', 'error'] : ['done', 'skipped']
-        return HttpResponse.json({ items: states.map((analysis_status, i) => ({ id: String(offset + i), analysis_status })), total: 4 })
       }),
     )
     renderApp('/sources')
@@ -64,12 +59,41 @@ describe('Сбор отзывов с площадки', () => {
     expect(await screen.findByText('Идёт сбор')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Собрать сейчас' })).not.toBeInTheDocument()
     expect(await screen.findByText('Сбор завершён', {}, { timeout: 5000 })).toBeInTheDocument()
-    expect(await screen.findByText('Обработано: 1 · Ожидают: 1 · Пропущено: 1 · С ошибкой: 1')).toBeInTheDocument()
-    expect(reviewQuery.mock.calls).toEqual([[base.id, '0'], [base.id, '2']])
+    expect(await screen.findByText('Идёт анализ')).toBeInTheDocument()
+    expect(await screen.findByText('Анализ завершён', {}, { timeout: 5000 })).toBeInTheDocument()
     await user.selectOptions(screen.getByRole('combobox', { name: 'Точка' }), demoImportPoint.id)
     expect(await screen.findByRole('button', { name: 'Подключить и собрать' })).toBeInTheDocument()
     expect(screen.queryByText('Сохранено отзывов: 4')).not.toBeInTheDocument()
   }, 15000)
+
+  it('повторяет анализ после ошибки отдельным запросом, сохраняя результат сбора', async () => {
+    const user = userEvent.setup()
+    const ready: Source = { ...base, status: 'ok', reviews_count: 4,
+      analysis: { status: 'error', error: 'Ошибка ML' } }
+    const retry = vi.fn<() => void>()
+    const collect = vi.fn<() => void>()
+    let started = false
+    server.use(
+      http.get(path, () => list([started ? { ...ready, analysis: { status: 'done', error: null } } : ready])),
+      http.post(path + '/' + base.id + '/analysis', () => {
+        retry()
+        started = true
+        return HttpResponse.json({ ...ready, analysis: { status: 'running', error: null } }, { status: 202 })
+      }),
+      http.post(path + '/' + base.id + '/collect', () => {
+        collect()
+        return new HttpResponse(null, { status: 500 })
+      }),
+    )
+    renderApp('/sources')
+    expect(await screen.findByText('Ошибка ML')).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Повторить анализ' }))
+    expect(await screen.findByText('Идёт анализ')).toBeVisible()
+    expect(await screen.findByText('Анализ завершён', {}, { timeout: 5000 })).toBeVisible()
+    expect(screen.getByText('Сохранено отзывов: 4')).toBeVisible()
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(collect).not.toHaveBeenCalled()
+  }, 10000)
 
   it('показывает причину ошибки, допускает повтор и исправление ссылки без создания второго источника', async () => {
     const user = userEvent.setup()
@@ -135,7 +159,7 @@ describe('Сбор отзывов с площадки', () => {
   it('различает CSV и приостановленную площадку и оставляет импорт доступным', async () => {
     server.use(http.get(path, () => list([
       { ...base, status: 'paused' },
-      { ...base, id: 'csv', kind: 'csv', name: 'Импорт CSV', url: null, platform: null, status: 'ok' },
+      { ...base, id: 'csv', kind: 'csv', name: 'Импорт CSV', url: null, platform: null, status: 'ok', analysis: null },
     ])))
     renderApp('/sources')
     expect(await screen.findByText('Сбор приостановлен')).toBeInTheDocument()

@@ -47,6 +47,47 @@ function analysisActive(source: Source) {
     (source.analysis?.status === 'pending' && source.reviews_count > 0 && source.status !== 'paused')
 }
 
+export function useSourceAnalysisProgress(source: Source) {
+  const running = source.analysis?.status === 'running'
+  return useQuery({
+    queryKey: ['source-analysis-progress', source.id, source.reviews_count],
+    enabled: running,
+    refetchInterval: running ? 2000 : false,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const seen = new Set<string>()
+      let completed = 0
+      let offset = 0
+      let total: number
+      do {
+        const params = new URLSearchParams({
+          source_ids: source.id, date_from: '0001-01-01', date_to: '9999-12-31',
+          limit: '200', offset: String(offset),
+        })
+        const page = await apiGet('/reviews?' + params, { signal }) as {
+          items?: { id: string; analysis_status: string }[]
+          total?: number
+        } | null
+        if (!page || typeof page.total !== 'number' || !Number.isSafeInteger(page.total) || page.total < 0 ||
+          !Array.isArray(page.items)) throw new ApiError('Некорректный ответ API отзывов', { kind: 'parse' })
+        total = page.total
+        for (const review of page.items) {
+          if (!review || typeof review.id !== 'string' || !['pending', 'done', 'skipped', 'error'].includes(review.analysis_status)) {
+            throw new ApiError('Неизвестное состояние обработки отзыва', { kind: 'parse' })
+          }
+          if (!seen.has(review.id) && (review.analysis_status === 'done' || review.analysis_status === 'skipped')) completed++
+          seen.add(review.id)
+        }
+        offset += page.items.length
+        if (!page.items.length) break
+      } while (offset < total)
+
+      // Состав отзывов может измениться во время сбора. Дождись следующего опроса для точного счётчика.
+      return seen.size === total && total === source.reviews_count ? completed : null
+    },
+  })
+}
+
 function parseSource(value: unknown): Source {
   const s = value as Partial<Source> | null
   if (s && typeof s.id === 'string' && typeof s.point_id === 'string' && typeof s.name === 'string' &&

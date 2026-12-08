@@ -68,8 +68,10 @@ export function sourceHandlers() {
     }),
     http.get(API_URL + '/reviews', ({ request }) => {
       const id = new URL(request.url).searchParams.get('source_ids') ?? ''
-      const items = sources.get(id)?.reviews_count
-        ? ['done', 'pending', 'skipped'].map((status, i) => ({ id: id + i, analysis_status: status })) : []
+      const source = sources.get(id)
+      const statuses = source?.analysis?.status === 'done' ? ['done', 'done', 'skipped'] : ['done', 'pending', 'pending']
+      const items = source?.reviews_count
+        ? statuses.map((status, i) => ({ id: id + i, analysis_status: status })) : []
       return HttpResponse.json({ items, total: items.length, offset: 0, limit: 200 })
     }),
   ]

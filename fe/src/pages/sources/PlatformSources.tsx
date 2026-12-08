@@ -4,13 +4,26 @@ import { Link } from 'react-router'
 
 import { ApiError } from '../../api/client'
 import { usePoint, usePoints } from '../../api/points'
-import { analysisStatuses, collecting, sourceStatuses, useCollect, useSources } from '../../api/sources'
+import { analysisStatuses, collecting, sourceStatuses, useCollect, useSourceAnalysisProgress, useSources, type Source } from '../../api/sources'
 import { buttonClass } from '../../components/button'
 import { paths } from '../../paths'
 
 const fieldClass = 'h-10 w-full rounded-ctl border border-input-line bg-surface px-3 text-body'
 const smallButton = buttonClass({ size: 's' })
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
+
+function AnalysisProgress({ source }: { source: Source }) {
+  const progress = useSourceAnalysisProgress(source)
+  const completed = source.analysis?.status === 'done' ? source.reviews_count : progress.data ?? undefined
+  return (
+    <div className="space-y-1">
+      <progress aria-label="Прогресс анализа отзывов" max={source.reviews_count} value={completed}
+        className="block h-2 w-full overflow-hidden rounded-full accent-accent" />
+      {completed !== undefined && <p className="text-ink-2">Завершено {completed} из {source.reviews_count} отзывов</p>}
+      {completed === undefined && progress.isError && <p className="text-ink-2">Счётчик временно недоступен</p>}
+    </div>
+  )
+}
 
 function PointSources({ pointId }: { pointId: string }) {
   const list = useSources(pointId)
@@ -55,6 +68,7 @@ function PointSources({ pointId }: { pointId: string }) {
                 {source.analysis.status === 'running' && <LoaderCircle aria-hidden className="size-4 animate-spin text-warn-spinner" />}
                 {analysisStatuses[source.analysis.status]}
               </output>
+              {(source.analysis.status === 'running' || source.analysis.status === 'done') && <AnalysisProgress source={source} />}
               {source.analysis.error && <p role="alert" className="text-neg-ink">{source.analysis.error}</p>}
               {!collecting(source) && source.status !== 'paused' &&
                 (source.analysis.status === 'pending' || source.analysis.status === 'error') && (

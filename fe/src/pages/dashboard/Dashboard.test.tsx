@@ -28,6 +28,59 @@ describe('Дашборд по общей выборке', () => {
     HTMLDialogElement.prototype.close ??= function () { this.open = false }
   })
 
+  it('показывает факт, тренд, сезонность и границы прогноза по данным API', async () => {
+    const user = userEvent.setup()
+    server.use(http.get(API_URL + '/dashboard', ({ request }) => {
+      const data = result(new URL(request.url).searchParams)
+      data.forecast = {
+        reason: null,
+        history: [
+          { period: '2026-11-23', trend: 52, seasonal: -3 },
+          { period: '2026-11-30', trend: 53, seasonal: 2 },
+        ],
+        trend: { available: true, reason: null, direction: 'up', change_per_period: 1 },
+        seasonality: { available: true, reason: null, period: 52 },
+        prediction: { available: true, reason: null, points: [
+          { period: '2026-12-14', index: 56, lo: 49, hi: 63 },
+          { period: '2026-12-21', index: 57, lo: 48, hi: 66 },
+          { period: '2026-12-28', index: 58, lo: 47, hi: 67 },
+          { period: '2027-01-04', index: 59, lo: 46, hi: 68 },
+        ] },
+      }
+      return HttpResponse.json(data)
+    }))
+    renderApp('/dashboard?' + interval)
+    const chart = within(await screen.findByRole('region', { name: 'Недельная динамика' }))
+    expect(chart.getByText('Факт')).toBeVisible()
+    expect(chart.getByText('Интервал 80%')).toBeVisible()
+    expect(chart.getByText('Рост · +1 п. в неделю')).toBeVisible()
+    expect(chart.getByText('Цикл 52 нед.')).toBeVisible()
+    expect(chart.getByRole('link', { name: 'Отзывы за неделю с 2026-11-23' })).toBeVisible()
+    expect(chart.queryByRole('link', { name: 'Отзывы за неделю с 2026-12-14' })).not.toBeInTheDocument()
+    await user.click(chart.getByRole('button', { name: 'Показать таблицей' }))
+    expect(chart.getByRole('row', { name: '2026-11-23 1 0 52 -3 — —' })).toBeVisible()
+    expect(chart.getByRole('row', { name: '2026-11-30 0 — 53 2 — —' })).toBeVisible()
+    expect(chart.getByRole('row', { name: '2026-12-14 — — — — 56 49–63' })).toBeVisible()
+  })
+
+  it.each(['history_too_short', 'ml_unavailable'])('сохраняет факт при недоступной модели (%s)', async reason => {
+    server.use(http.get(API_URL + '/dashboard', ({ request }) => {
+      const data = result(new URL(request.url).searchParams)
+      data.forecast = {
+        reason: reason === 'ml_unavailable' ? reason : null, history: [],
+        trend: { available: false, reason, direction: null, change_per_period: null },
+        seasonality: { available: false, reason, period: null },
+        prediction: { available: false, reason, points: [] },
+      }
+      return HttpResponse.json(data)
+    }))
+    renderApp('/dashboard?' + interval)
+    const chart = within(await screen.findByRole('region', { name: 'Недельная динамика' }))
+    expect(chart.getByRole('link', { name: 'Отзывы за неделю с 2026-11-23' })).toBeVisible()
+    expect(chart.getAllByText(reason === 'ml_unavailable' ? 'Сервис прогноза временно недоступен' : /Недостаточно данных/)).toHaveLength(3)
+    expect(chart.queryByText('Интервал 80%')).not.toBeInTheDocument()
+  })
+
   it('сохраняет фильтры для графика, показателей и перехода к отзывам', async () => {
     const user = userEvent.setup()
     const queries: string[] = []

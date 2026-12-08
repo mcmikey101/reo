@@ -8,7 +8,10 @@ from uuid import UUID
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
+from app.schemas.forecast import ForecastRequest, MlForecast
 from app.schemas.health import MlStatus
+
+FORECAST_TIMEOUT = httpx.Timeout(2.0, connect=1.0)
 
 # ML пакует тексты по длине самого длинного, поэтому для CPU берём запас от лимита 256.
 SENTIMENT_BATCH_SIZE = 32
@@ -66,6 +69,34 @@ class SentimentError(Exception):
         self.code = code
         self.retryable = retryable
         self.split_batch = split_batch
+
+
+class ForecastError(Exception):
+    """ML не вернул прогноз, соответствующий запросу и контракту."""
+
+
+def get_forecast(base_url: str, request: ForecastRequest) -> MlForecast:
+    try:
+        with httpx.Client(base_url=base_url, timeout=FORECAST_TIMEOUT, trust_env=False) as client:
+            response = client.post("/v1/forecast", json=request.model_dump(mode="json"))
+        if response.status_code != 200:
+            raise ForecastError(f"ML ответил HTTP {response.status_code}")
+        forecast = MlForecast.model_validate_json(response.content, strict=True)
+    except (httpx.HTTPError, httpx.InvalidURL, ValidationError) as exc:
+        raise ForecastError(type(exc).__name__) from exc
+
+    expected_history = [(week.period, week.n) for week in request.series]
+    if [(week.period, week.n) for week in forecast.history] != expected_history:
+        raise ForecastError("История прогноза не соответствует запросу")
+
+    points = forecast.forecast.points
+    expected_count = request.horizon if forecast.forecast.available else 0
+    last_week = request.series[-1].period.toordinal()
+    if len(points) != expected_count or any(
+        point.period.toordinal() != last_week + 7 * i for i, point in enumerate(points, 1)
+    ):
+        raise ForecastError("Прогнозные недели не соответствуют запросу")
+    return forecast
 
 
 def get_sentiment(client: httpx.Client, reviews: list[SentimentReview]) -> SentimentResponse:

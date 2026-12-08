@@ -56,7 +56,13 @@ export function useSources(pointId: string) {
       if (previous?.some(collecting) && !sources.some(collecting)) void client.invalidateQueries({ queryKey: pointsKey })
       return sources
     },
-    refetchInterval: ({ state }) => state.data?.some(collecting) && !state.error ? 2000 : false,
+    refetchInterval: ({ state }) => {
+      if (!state.data?.some(collecting)) return false
+      const { error } = state
+      if (error === null) return 2000
+      return error instanceof ApiError &&
+        (error.kind === 'network' || error.kind === 'timeout' || (error.status ?? 0) >= 500) ? 2000 : false
+    },
   })
 }
 

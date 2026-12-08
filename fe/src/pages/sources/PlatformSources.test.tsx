@@ -89,6 +89,39 @@ describe('Сбор отзывов с площадки', () => {
     expect(patch).toHaveBeenCalledWith({ url })
   })
 
+  it('продолжает опрос после временной ошибки API и показывает итог сбора', async () => {
+    let requests = 0
+    server.use(http.get(path, () => {
+      requests++
+      if (requests === 1) return list([base])
+      if (requests === 2) return HttpResponse.json({
+        error: { code: 'unavailable', message: 'Временная ошибка чтения статуса', details: null },
+      }, { status: 503 })
+      return list([{ ...base, status: 'error', last_error: 'Карточка не найдена' }])
+    }))
+
+    renderApp('/sources')
+    expect(await screen.findByText('Идёт сбор')).toBeInTheDocument()
+    expect(await screen.findByText('Временная ошибка чтения статуса', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Повторить сбор' }, { timeout: 5000 })).toBeEnabled()
+    expect(screen.getByText('Карточка не найдена')).toBeInTheDocument()
+  }, 12000)
+
+  it('требует выбрать точку вручную, если точка из ссылки недоступна', async () => {
+    server.use(http.get(`${API_URL}/points/missing-point`, () => HttpResponse.json({
+      error: { code: 'not_found', message: 'Точка не найдена', details: null },
+    }, { status: 404 })))
+    const user = userEvent.setup()
+    renderApp('/sources?point_id=missing-point&source=yandex_maps')
+
+    expect(await screen.findByText('Не удалось загрузить точку по ссылке.')).toBeInTheDocument()
+    const selector = screen.getByRole('combobox', { name: 'Точка' })
+    expect(selector).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Подключить и собрать' })).not.toBeInTheDocument()
+    await user.selectOptions(selector, otherPoint.id)
+    expect(await screen.findByRole('button', { name: 'Подключить и собрать' })).toBeVisible()
+  })
+
   it('различает CSV и приостановленную площадку и оставляет импорт доступным', async () => {
     server.use(http.get(path, () => list([
       { ...base, status: 'paused' },

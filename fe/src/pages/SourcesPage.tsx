@@ -17,13 +17,15 @@ export function SourcesPage() {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedPointId = searchParams.get('point_id') || undefined
+  const platformPointId = searchParams.get('source') === 'yandex_maps' ? linkedPointId : undefined
+  const csvPointId = platformPointId ? undefined : linkedPointId
   const [importOpen, setImportOpen] = useState(false)
   const { data: report } = useLastImportReport()
   const [restored, setRestored] = useState(() => Boolean(report))
 
   function closeImport() {
     setImportOpen(false)
-    if (linkedPointId) {
+    if (csvPointId) {
       const nextSearchParams = new URLSearchParams(searchParams)
       nextSearchParams.delete('point_id')
       setSearchParams(nextSearchParams, { replace: true })
@@ -43,12 +45,12 @@ export function SourcesPage() {
         }
       />
       {report && <CsvImportReport key={report.result.import_id} report={report} restored={restored} />}
-      <PlatformSources />
+      <PlatformSources key={platformPointId} initialPointId={platformPointId} />
       {!report && <EmptyState icon={Plug} title="Импорт отзывов" text="Загрузите отзывы из CSV для одной из ваших точек." />}
-      {(importOpen || linkedPointId) && (
+      {(importOpen || csvPointId) && (
         <CsvImportDialog
-          key={linkedPointId}
-          initialPointId={linkedPointId}
+          key={csvPointId}
+          initialPointId={csvPointId}
           onClose={closeImport}
           onImported={(nextReport) => {
             saveLastImportReport(queryClient, nextReport)

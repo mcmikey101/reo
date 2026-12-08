@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../../api/client'
-import { usePoints } from '../../api/points'
+import { usePoint, usePoints } from '../../api/points'
 import { collecting, sourceStatuses, useCollect, useProcessing, useSources, type Source } from '../../api/sources'
 import { buttonClass } from '../../components/button'
 import { paths } from '../../paths'
@@ -100,28 +100,36 @@ function PointSources({ pointId }: { pointId: string }) {
   )
 }
 
-export function PlatformSources() {
+export function PlatformSources({ initialPointId }: { initialPointId?: string }) {
   const points = usePoints('')
-  const [selectedId, setSelectedId] = useState('')
-  const items = points.data?.pages.flatMap((page) => page.items) ?? []
-  const pointId = items.some((point) => point.id === selectedId) ? selectedId : items[0]?.id ?? ''
+  const [selectedId, setSelectedId] = useState(initialPointId)
+  const listedPoints = points.data?.pages.flatMap((page) => page.items) ?? []
+  const needsLinkedPoint = initialPointId !== undefined && !points.isPending &&
+    !listedPoints.some((point) => point.id === initialPointId)
+  const linkedPoint = usePoint(needsLinkedPoint ? initialPointId : undefined)
+  const items = linkedPoint.data ? [linkedPoint.data, ...listedPoints] : listedPoints
+  const defaultPointId = initialPointId ? '' : items[0]?.id ?? ''
+  const pointId = items.find((point) => point.id === selectedId)?.id ?? defaultPointId
   return (
     <section aria-labelledby="platform-title" className="max-w-4xl space-y-4 rounded-sheet border border-line bg-surface p-4 sm:p-6">
       <h2 id="platform-title" className="flex items-center gap-2 text-panel"><MapPin aria-hidden className="size-5" />Источники точки</h2>
       {points.isPending && <output>Загружаем точки…</output>}
       {points.error && <div role="alert">{points.error.message} <button type="button" className={smallButton} onClick={() => void points.refetch()}>Обновить точки</button></div>}
-      {points.isSuccess && !items.length && <p>Для подключения площадки добавьте точку в разделе <Link className="underline" to={paths.points}>«Точки»</Link>.</p>}
+      {linkedPoint.isLoading && selectedId === initialPointId && <output>Загружаем точку по ссылке…</output>}
+      {linkedPoint.isError && selectedId === initialPointId && <p role="alert">Не удалось загрузить точку по ссылке.</p>}
+      {points.isSuccess && !linkedPoint.isLoading && !items.length && <p>Для подключения площадки добавьте точку в разделе <Link className="underline" to={paths.points}>«Точки»</Link>.</p>}
       {!!items.length && (
         <>
           <label className="block space-y-1 text-small font-semibold">
             <span>Точка</span>
             <select className={fieldClass} value={pointId} onChange={(event) => setSelectedId(event.target.value)}>
+              {!pointId && <option value="" disabled>Выберите точку</option>}
               {items.map((point) => <option key={point.id} value={point.id}>{point.name} — {point.address}</option>)}
             </select>
           </label>
           {points.hasNextPage && <button type="button" className={smallButton} disabled={points.isFetchingNextPage}
             onClick={() => void points.fetchNextPage()}>Загрузить ещё точки</button>}
-          <PointSources key={pointId} pointId={pointId} />
+          {pointId && <PointSources key={pointId} pointId={pointId} />}
         </>
       )}
     </section>

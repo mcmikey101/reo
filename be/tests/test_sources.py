@@ -1,7 +1,7 @@
 import json
 from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, date, datetime, timedelta
-from threading import Event
+from threading import Barrier, Event
 from urllib.error import HTTPError
 from uuid import UUID, uuid4
 
@@ -242,8 +242,62 @@ def test_repeat_failed_analysis_without_collecting(
     assert downloads == [1, 2]
 
 
-def test_collection_adds_reviews_before_analysis_cursor(
+def test_collection_is_available_when_analysis_workers_are_busy(
     sources_api, review_engine, monkeypatch, stub_ml
+):
+    client, own_org, _, _ = sources_api
+    points = [uuid4() for _ in range(5)]
+    with Session(review_engine) as db, db.begin():
+        db.add_all(
+            Point(id=point, organization_id=own_org, name=f"Точка {i}", address=f"Адрес {i}")
+            for i, point in enumerate(points)
+        )
+
+    monkeypatch.setattr(
+        yandex_maps,
+        "fetch_html",
+        lambda *_: make_page([make_review()], number=1, offset=0, pages=1, total=1),
+    )
+    ml_started, release_ml, collected = Barrier(5), Event(), Event()
+
+    def hold_ml(request):
+        if not release_ml.is_set():
+            ml_started.wait(10)
+            assert release_ml.wait(10)
+        return sentiment_response(request)
+
+    stub_ml(hold_ml)
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        jobs = [pool.submit(connect, client, str(point)) for point in points[:4]]
+        try:
+            ml_started.wait(10)
+
+            def track_collection(*args):
+                result = run_collection(*args)
+                collected.set()
+                return result
+
+            monkeypatch.setattr(sources, "run_collection", track_collection)
+            jobs.append(pool.submit(connect, client, str(points[4])))
+            assert collected.wait(5)
+            [source] = client.get("/sources", params={"point_id": str(points[4])}).json()["items"]
+            assert (source["status"], source["reviews_count"]) == ("ok", 1)
+            assert source["analysis"]["status"] == "pending"
+            response = client.post(f"/sources/{source['id']}/analysis")
+            assert (response.status_code, response.json()["error"]["code"]) == (
+                503,
+                "analysis_busy",
+            )
+        finally:
+            release_ml.set()
+        assert [job.result(timeout=5).status_code for job in jobs] == [201] * 5
+
+    assert client.get(f"/sources/{source['id']}").json()["analysis"]["status"] == "done"
+
+
+@pytest.mark.parametrize("first_status", ["skipped", "error"])
+def test_collection_adds_reviews_before_analysis_cursor(
+    sources_api, review_engine, monkeypatch, stub_ml, first_status
 ):
     client, _, point, _ = sources_api
     source_id = uuid4()
@@ -283,6 +337,8 @@ def test_collection_adds_reviews_before_analysis_cursor(
         if ids == [str(legacy_review_id)]:
             started.set()
             assert release.wait(10)
+            if first_status == "error":
+                return httpx.Response(422)
             return httpx.Response(
                 200,
                 json={
@@ -319,7 +375,8 @@ def test_collection_adds_reviews_before_analysis_cursor(
             release.set()
         assert first.result(timeout=5).status_code == 202
 
-    assert client.get(path).json()["analysis"]["status"] == "done"
+    expected_status = "error" if first_status == "error" else "done"
+    assert client.get(path).json()["analysis"]["status"] == expected_status
     with Session(review_engine) as db:
         results = db.execute(
             select(Review.id, ReviewSentiment.status, ReviewSentiment.score)
@@ -328,7 +385,7 @@ def test_collection_adds_reviews_before_analysis_cursor(
             .order_by(Review.id.desc())
         ).all()
         assert [str(row.id) for row in results] == sent_ids
-        assert [tuple(row[1:]) for row in results] == [("skipped", None), ("done", 0.5)]
+        assert [tuple(row[1:]) for row in results] == [(first_status, None), ("done", 0.5)]
 
 
 def test_interrupted_analysis_can_be_replaced(sources_api, review_engine, monkeypatch, stub_ml):

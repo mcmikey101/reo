@@ -7,7 +7,7 @@ from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
-from sqlalchemy import ColumnElement, Select, func, or_, select
+from sqlalchemy import ColumnElement, Select, and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.clients.ml import (
@@ -81,6 +81,7 @@ def analyze_source(
     client: httpx.Client,
     *,
     renew_run: Callable[[], None] | None = None,
+    retry_errors: bool = True,
 ) -> ImportSentimentSummary:
     return _analyze_reviews(
         scope,
@@ -91,6 +92,7 @@ def analyze_source(
         ),
         missing_message="Источник не найден",
         renew_run=renew_run,
+        retry_errors=retry_errors,
     )
 
 
@@ -102,17 +104,22 @@ def _analyze_reviews(
     target: Select[tuple[UUID]],
     missing_message: str,
     renew_run: Callable[[], None] | None = None,
+    retry_errors: bool = True,
 ) -> ImportSentimentSummary:
     with scope.db.begin():
         _require_target(scope, target, missing_message)
 
     after: UUID | None = None
     batch_size = SENTIMENT_BATCH_SIZE
+    needs_analysis: ColumnElement[bool] = ReviewSentiment.review_id.is_(None)
+    if retry_errors:
+        needs_analysis = or_(needs_analysis, ReviewSentiment.status == "error")
+    candidates = and_(review_filter, needs_analysis)
     while True:
         with scope.db.begin():
             if renew_run is not None:
                 renew_run()
-            batch = _next_batch(scope, review_filter, after, batch_size)
+            batch = _next_batch(scope, candidates, after, batch_size)
         if not batch:
             break
         # ML и паузы между попытками не держат соединение или блокировки БД.
@@ -196,10 +203,7 @@ def _next_batch(
     statement = (
         select(Review.id, func.left(Review.text, SENTIMENT_TEXT_LIMIT), Review.rating)
         .outerjoin(ReviewSentiment, ReviewSentiment.review_id == Review.id)
-        .where(
-            review_filter,
-            or_(ReviewSentiment.review_id.is_(None), ReviewSentiment.status == "error"),
-        )
+        .where(review_filter)
         .order_by(Review.id)
         .limit(batch_size)
     )

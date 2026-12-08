@@ -238,13 +238,8 @@ def _commit_source(scope: OrgScope, source_id: UUID) -> SourceOut:
     return result
 
 
-def run_collection(organization_id: UUID, source_id: UUID, run_id: UUID) -> None:
-    analysis_run_id = _collect_reviews(organization_id, source_id, run_id)
-    if analysis_run_id is not None:
-        run_source_analysis(organization_id, source_id, analysis_run_id)
-
-
-def _collect_reviews(organization_id: UUID, source_id: UUID, run_id: UUID) -> UUID | None:
+def run_collection(organization_id: UUID, source_id: UUID, run_id: UUID) -> bool:
+    """Сохранить отзывы и сообщить, нужен ли отдельный запуск анализа."""
     with get_sessionmaker()() as db:
         scope = OrgScope(db, organization_id)
         owned_source = select_sources(scope).where(
@@ -274,7 +269,7 @@ def _collect_reviews(organization_id: UUID, source_id: UUID, run_id: UUID) -> UU
             with db.begin():
                 source = db.scalar(owned_source.with_for_update(of=Source))
                 if source is None:
-                    return None
+                    return False
                 now = db.scalar(select(func.clock_timestamp()))
                 if _save_reviews(scope, source.id, reviews):
                     source.last_collected_at = now
@@ -282,11 +277,10 @@ def _collect_reviews(organization_id: UUID, source_id: UUID, run_id: UUID) -> UU
                 _finish_collection(source)
                 if source.analysis_lease_until is None or source.analysis_lease_until <= now:
                     _, pending, errors = db.execute(_review_counts(source.id)).one()
-                    if pending or errors:
-                        return _begin_analysis(source, now)
-            return None
+                    return bool(pending or errors)
+            return False
         except CollectionRunExpired:
-            return None
+            return False
         except yandex_maps.CollectionError as exc:
             error = str(exc)
         except Exception:
@@ -297,7 +291,18 @@ def _collect_reviews(organization_id: UUID, source_id: UUID, run_id: UUID) -> UU
             source = db.scalar(owned_source.with_for_update(of=Source))
             if source is not None:
                 _finish_collection(source, error=error)
-        return None
+        return False
+
+
+def run_collected_analysis(organization_id: UUID, source_id: UUID) -> None:
+    with get_sessionmaker()() as db:
+        scope = OrgScope(db, organization_id)
+        try:
+            _, run_id = start_source_analysis(scope, source_id)
+        except (NotFoundError, AnalysisNotSupportedError):
+            return
+    if run_id is not None:
+        run_source_analysis(organization_id, source_id, run_id)
 
 
 def run_source_analysis(
@@ -325,12 +330,15 @@ def run_source_analysis(
             if renewed is None:
                 raise AnalysisRunExpired
 
+        retry_errors = True
         while True:
             try:
                 with Client(
                     base_url=get_settings().ml_url, timeout=SENTIMENT_TIMEOUT, trust_env=False
                 ) as client:
-                    summary = analyze_source(scope, source_id, client, renew_run=renew_run)
+                    summary = analyze_source(
+                        scope, source_id, client, renew_run=renew_run, retry_errors=retry_errors
+                    )
             except (NotFoundError, AnalysisRunExpired):
                 return None
             except Exception:
@@ -345,6 +353,7 @@ def run_source_analysis(
                 # Сбор мог добавить отзывы до курсора текущего прохода. Проверяем под
                 # той же блокировкой, которую сбор берёт при сохранении отзывов.
                 if summary is not None and pending:
+                    retry_errors = False
                     continue
                 source.analysis_run_id = None
                 source.analysis_lease_until = None

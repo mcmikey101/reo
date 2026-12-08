@@ -7,7 +7,7 @@ from io import BytesIO
 from unittest.mock import call, patch
 from urllib.error import HTTPError
 
-from scripts.probe_yandex_reviews import collect_reviews, parse_card_url, resolve_card_url
+from app.clients.yandex_maps import collect_reviews, parse_card_url, resolve_card_url
 
 CARD_URL = "https://yandex.com/maps/org/cafe/1234/reviews/"
 SHORT_URL = "https://yandex.ru/maps/-/Test_123"
@@ -24,6 +24,7 @@ def make_review(**changes):
         "businessId": "1234",
         "reviewId": "review-1",
         "updatedTime": "2024-11-30T22:30:00Z",
+        "author": {"publicId": "author-1"},
         "text": "  Быстро\r\nобслужили  ",
         "rating": 5,
         **changes,
@@ -48,7 +49,7 @@ class TestYandexReviewsProbe(unittest.TestCase):
     def test_reads_pages_normalizes_and_deduplicates(self):
         pages = {
             1: make_page(
-                [make_review(), make_review(reviewId="review-2", text=None)],
+                [make_review(), make_review(reviewId="review-2", text=None, author=None)],
                 number=1,
                 offset=0,
                 pages=2,
@@ -76,7 +77,11 @@ class TestYandexReviewsProbe(unittest.TestCase):
         self.assertEqual(reviews[0].source_updated_at, "2024-11-30T22:30:00Z")
         self.assertEqual(reviews[0].text, "Быстро\nобслужили")
         self.assertEqual(reviews[0].rating, 5.0)
-        self.assertEqual(reviews[0].url, f"{CARD_URL}?reviews%5BpublicId%5D=review-1")
+        self.assertEqual(
+            reviews[0].url,
+            "https://yandex.com/maps/org/1234/reviews?reviews%5BpublicId%5D=author-1&utm_source=review",
+        )
+        self.assertIsNone(reviews[1].url)
         self.assertEqual(
             reviews[0].dedup_key, hashlib.sha256(b'["external_id","review-1"]').hexdigest()
         )
@@ -131,12 +136,12 @@ class TestYandexReviewsProbe(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "полная HTTPS-ссылка"):
             parse_card_url("https://example.org/maps/org/cafe/1234/reviews/")
 
-    @patch("scripts.probe_yandex_reviews.build_opener")
+    @patch("app.clients.yandex_maps.build_opener")
     def test_full_card_url_needs_no_redirect(self, build_opener):
         self.assertEqual(resolve_card_url(CARD_URL), (CARD_URL, "1234"))
         build_opener.assert_not_called()
 
-    @patch("scripts.probe_yandex_reviews.build_opener")
+    @patch("app.clients.yandex_maps.build_opener")
     def test_resolves_short_url_to_card(self, build_opener):
         intermediate = "https://yandex.com/maps/-/Second_123"
         open_url = build_opener.return_value.open
@@ -150,7 +155,7 @@ class TestYandexReviewsProbe(unittest.TestCase):
             open_url.call_args_list, [call(SHORT_URL, timeout=20), call(intermediate, timeout=20)]
         )
 
-    @patch("scripts.probe_yandex_reviews.build_opener")
+    @patch("app.clients.yandex_maps.build_opener")
     def test_refuses_redirect_outside_yandex_cards(self, build_opener):
         for location in (
             "https://example.org/maps/-/Second_123",

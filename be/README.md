@@ -195,6 +195,21 @@ date,text,rating
 
 `tests/test_csv_parser.py` проверяет формат и предел размера без БД. `tests/test_imports.py` проверяет API, изоляцию, дубли, конкурентные загрузки, атомарность и каскадное удаление на PostgreSQL; для них требуется `TEST_DATABASE_URL`, как для тестов миграций ниже.
 
+## Подключение Яндекс Карт (REO-43)
+
+После применения миграций отправьте через Swagger `POST /sources` с UUID точки, `platform: yandex_maps` и полной или короткой ссылкой на карточку. Запрос сразу запускает сбор. Проверяйте `GET /sources/{source_id}` до `ok` или `error`. Повторный сбор запускает `POST /sources/{source_id}/collect`. Примеры запросов и ответов есть в [контракте API](../docs/api-contract.md#9-источники-и-сбор-отзывов-reo-43).
+
+Один процесс API выполняет до четырёх сборов одновременно. Каждый сбор считывает до 600 доступных отзывов. При повторе отзывы с тем же `reviewId` сохраняют прежние значения. `last_collected_at` обновляется, когда появляются новые строки.
+
+Для анализа поднимите ML и дождитесь `status: ok` от `GET /v1/health` на порту 8001. Запустите из корня репозитория:
+
+```powershell
+$sourceId = "UUID из ответа POST /sources"
+docker compose exec api python -m app.analyze_source $sourceId
+```
+
+При локальном запуске из `be/` используйте `python -m app.analyze_source <source_id>`. Команда выбирает отзывы источника текущей организации без результата или с ошибкой, выводит `done`, `skipped`, `error` и возвращает код 1 при ошибках анализа.
+
 ## Анализ тональности импорта (REO-36, REO-37)
 
 Загрузите CSV через `POST /imports/csv` и скопируйте `import_id` из ответа. После старта ML дождитесь ответа `status: ok` от `GET /v1/health` на порту 8001. Вызовите `POST /imports/{import_id}/analysis`, затем запрашивайте `GET /imports/{import_id}/analysis` до статуса `done` или `error`. Примеры ответов — в [контракте API](../docs/api-contract.md#6-анализ-csv-импорта-reo-37).

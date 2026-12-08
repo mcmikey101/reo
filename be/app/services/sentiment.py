@@ -7,7 +7,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 import httpx
-from sqlalchemy import func, or_, select
+from sqlalchemy import ColumnElement, Select, func, or_, select
 from sqlalchemy.dialects.postgresql import insert
 
 from app.clients.ml import (
@@ -20,9 +20,10 @@ from app.clients.ml import (
     get_sentiment,
 )
 from app.errors import NotFoundError
-from app.models import Review, ReviewImport, ReviewSentiment
+from app.models import Review, ReviewImport, ReviewSentiment, Source
 from app.scope import OrgScope
 from app.services.imports import select_import
+from app.services.sources import select_sources
 
 logger = logging.getLogger(__name__)
 ResultRow = dict[str, UUID | str | float | datetime | None]
@@ -47,8 +48,50 @@ def analyze_import(
     renew_run: Callable[[], None] | None = None,
 ) -> ImportSentimentSummary:
     """Обработать отзывы без результата и ошибки. Сервис управляет транзакциями сессии."""
+    target = (
+        select_import(scope, import_id)
+        .with_only_columns(ReviewImport.id)
+        .with_for_update(read=True, key_share=True, of=ReviewImport)
+    )
+    return _analyze_reviews(
+        scope,
+        Review.import_id == import_id,
+        client,
+        target=target,
+        missing_message="Импорт не найден",
+        renew_run=renew_run,
+    )
+
+
+def analyze_source(
+    scope: OrgScope, source_id: UUID, client: httpx.Client
+) -> ImportSentimentSummary:
+    target = (
+        select_sources(scope)
+        .where(Source.id == source_id, Source.kind == "parser")
+        .with_only_columns(Source.id)
+        .with_for_update(read=True, key_share=True, of=Source)
+    )
+    return _analyze_reviews(
+        scope,
+        Review.source_id == source_id,
+        client,
+        target=target,
+        missing_message="Источник не найден",
+    )
+
+
+def _analyze_reviews(
+    scope: OrgScope,
+    review_filter: ColumnElement[bool],
+    client: httpx.Client,
+    *,
+    target: Select[tuple[UUID]],
+    missing_message: str,
+    renew_run: Callable[[], None] | None = None,
+) -> ImportSentimentSummary:
     with scope.db.begin():
-        _require_import(scope, import_id)
+        _require_target(scope, target, missing_message)
 
     after: UUID | None = None
     batch_size = SENTIMENT_BATCH_SIZE
@@ -56,7 +99,7 @@ def analyze_import(
         with scope.db.begin():
             if renew_run is not None:
                 renew_run()
-            batch = _next_batch(scope, import_id, after, batch_size)
+            batch = _next_batch(scope, review_filter, after, batch_size)
         if not batch:
             break
         # ML и паузы между попытками не держат соединение или блокировки БД.
@@ -66,39 +109,47 @@ def analyze_import(
             if exc.split_batch:
                 batch_size = len(batch) // 2
                 logger.info(
-                    "Импорт %s: ML (%s), уменьшаем пачку с %s до %s отзывов",
-                    import_id,
+                    "ML (%s), уменьшаем пачку с %s до %s отзывов",
                     exc.code,
                     len(batch),
                     batch_size,
                 )
                 continue
-            logger.warning(
-                "Импорт %s: ошибка ML (%s), отзывов в пачке: %s", import_id, exc.code, len(batch)
-            )
+            logger.warning("Ошибка ML (%s), отзывов в пачке: %s", exc.code, len(batch))
             rows = [
                 {"review_id": review.id, "status": "error", "reason": exc.code} for review in batch
             ]
         with scope.db.begin():
             if renew_run is not None:
                 renew_run()
-            # Импорт могли удалить во время запроса к ML. Защищаем запись до commit.
-            _require_import(scope, import_id, lock=True)
+            # Точку могли удалить во время запроса к ML. Защищаем запись до commit.
+            _require_target(scope, target, missing_message)
             _save_results(scope, rows)
         # Ошибки этой пачки остаются в БД до следующего запуска команды.
         after = batch[-1].id
 
     with scope.db.begin():
-        return get_import_sentiment_summary(scope, import_id)
+        _require_target(scope, target, missing_message)
+        return _get_sentiment_summary(scope, review_filter)
 
 
 def get_import_sentiment_summary(scope: OrgScope, import_id: UUID) -> ImportSentimentSummary:
-    _require_import(scope, import_id)
+    _require_target(
+        scope,
+        select_import(scope, import_id).with_only_columns(ReviewImport.id),
+        "Импорт не найден",
+    )
+    return _get_sentiment_summary(scope, Review.import_id == import_id)
+
+
+def _get_sentiment_summary(
+    scope: OrgScope, review_filter: ColumnElement[bool]
+) -> ImportSentimentSummary:
     counts = dict(
         scope.db.execute(
             select(ReviewSentiment.status, func.count())
             .join(Review, Review.id == ReviewSentiment.review_id)
-            .where(Review.import_id == import_id)
+            .where(review_filter)
             .group_by(ReviewSentiment.status)
         ).all()
     )
@@ -107,22 +158,19 @@ def get_import_sentiment_summary(scope: OrgScope, import_id: UUID) -> ImportSent
     )
 
 
-def _require_import(scope: OrgScope, import_id: UUID, *, lock: bool = False) -> None:
-    statement = select_import(scope, import_id).with_only_columns(ReviewImport.id)
-    if lock:
-        statement = statement.with_for_update(read=True, key_share=True, of=ReviewImport)
-    if scope.db.scalar(statement) is None:
-        raise NotFoundError("Импорт не найден")
+def _require_target(scope: OrgScope, target: Select[tuple[UUID]], missing_message: str) -> None:
+    if scope.db.scalar(target) is None:
+        raise NotFoundError(missing_message)
 
 
 def _next_batch(
-    scope: OrgScope, import_id: UUID, after: UUID | None, batch_size: int
+    scope: OrgScope, review_filter: ColumnElement[bool], after: UUID | None, batch_size: int
 ) -> list[SentimentReview]:
     statement = (
         select(Review.id, func.left(Review.text, SENTIMENT_TEXT_LIMIT), Review.rating)
         .outerjoin(ReviewSentiment, ReviewSentiment.review_id == Review.id)
         .where(
-            Review.import_id == import_id,
+            review_filter,
             or_(ReviewSentiment.review_id.is_(None), ReviewSentiment.status == "error"),
         )
         .order_by(Review.id)

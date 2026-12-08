@@ -1,0 +1,254 @@
+import json
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, date, datetime, timedelta
+from threading import Event
+from urllib.error import HTTPError
+from uuid import UUID, uuid4
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+from sqlalchemy import delete, select, update
+from sqlalchemy.orm import Session
+from test_yandex_reviews_probe import CARD_URL, SHORT_URL, make_page, make_review
+
+from app.clients import yandex_maps
+from app.deps import get_current_user
+from app.errors import NotFoundError
+from app.main import create_app
+from app.models import Organization, Point, Review, Source, User
+from app.scope import OrgScope
+from app.services.sentiment import analyze_source
+from app.services.sources import run_collection
+
+
+@pytest.fixture
+def sources_api(review_engine, database_url, env):
+    # Сборщик открывает свою сессию. Точки должны быть зафиксированы до запроса.
+    env(DATABASE_URL=database_url)
+    own_org, other_org, own_point, other_point = (uuid4() for _ in range(4))
+    with Session(review_engine) as db, db.begin():
+        db.add_all(
+            [Organization(id=own_org, name="Своя"), Organization(id=other_org, name="Чужая")]
+        )
+        db.flush()
+        db.add_all(
+            [
+                Point(id=own_point, organization_id=own_org, name="Своя", address="Адрес 1"),
+                Point(id=other_point, organization_id=other_org, name="Чужая", address="Адрес 2"),
+                Source(id=other_point, point_id=other_point, kind="csv", name="Импорт CSV"),
+            ]
+        )
+
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: User(organization_id=own_org)
+    try:
+        with TestClient(app) as client:
+            yield client, own_org, str(own_point), str(other_point)
+    finally:
+        with review_engine.begin() as connection:
+            connection.execute(
+                delete(Organization).where(Organization.id.in_((own_org, other_org)))
+            )
+
+
+def connect(client, point_id, url=CARD_URL):
+    return client.post(
+        "/sources", json={"point_id": point_id, "platform": "yandex_maps", "url": url}
+    )
+
+
+def test_connect_collect_again_and_analyze(sources_api, review_engine, monkeypatch):
+    client, own_org, point, _ = sources_api
+    rows = [make_review()]
+    monkeypatch.setattr(yandex_maps, "read_short_redirect", lambda _: CARD_URL)
+    monkeypatch.setattr(
+        yandex_maps,
+        "fetch_html",
+        lambda _, page: make_page(rows, number=page, offset=0, pages=1, total=len(rows)),
+    )
+
+    created = connect(client, point, SHORT_URL)
+    assert created.status_code == 201
+    assert created.json()["status"] == "collecting"
+    source_id = created.json()["id"]
+    source_path = f"/sources/{source_id}"
+    collected = client.get(source_path).json()
+    assert collected["status"] == "ok"
+    assert collected["url"] == CARD_URL
+    assert collected["reviews_count"] == 1
+    assert collected["last_collected_at"].endswith("Z")
+
+    duplicate_source = connect(client, point)
+    assert duplicate_source.status_code == 409
+    assert duplicate_source.json()["error"]["details"] == {"source_id": source_id}
+    assert client.post(f"{source_path}/collect").status_code == 202
+    assert client.get(source_path).json() == collected
+    rows[:] = [
+        make_review(text="Изменённый старый отзыв"),
+        make_review(reviewId="review-2", text=None),
+        make_review(reviewId="review-3", text=None, rating=None, author=None),
+    ]
+    assert client.post(f"{source_path}/collect").status_code == 202
+    listed = client.get("/sources", params={"point_id": point, "status": "ok"}).json()
+    assert listed["total"] == 1
+    assert listed["items"][0]["reviews_count"] == 3
+    assert listed["items"][0]["last_collected_at"] > collected["last_collected_at"]
+
+    with Session(review_engine) as db:
+        reviews = db.scalars(
+            select(Review).where(Review.source_id == UUID(source_id)).order_by(Review.external_id)
+        ).all()
+        assert [(r.import_id, r.date, r.text, r.rating) for r in reviews] == [
+            (None, date(2024, 12, 1), "Быстро\nобслужили", 5),
+            (None, date(2024, 12, 1), None, 5),
+            (None, date(2024, 12, 1), None, None),
+        ]
+        assert "reviews%5BpublicId%5D=author-1" in reviews[0].url
+        review_ids = {str(review.id) for review in reviews}
+
+    sent_ids = []
+
+    def ml(request):
+        batch = json.loads(request.content)["reviews"]
+        sent_ids.extend(review["id"] for review in batch)
+        return httpx.Response(
+            200,
+            json={
+                "model_version": "test",
+                "results": [
+                    {
+                        "id": review["id"],
+                        "status": "ok",
+                        "reason": None,
+                        "method": "model" if review["text"] else "rating",
+                        "label": "positive",
+                        "probs": {"pos": 1, "neu": 0, "neg": 0},
+                        "score": 1,
+                    }
+                    if review["rating"] is not None
+                    else {
+                        "id": review["id"],
+                        "status": "skipped",
+                        "reason": "no_text_no_rating",
+                        "method": None,
+                        "label": None,
+                        "probs": None,
+                        "score": None,
+                    }
+                    for review in batch
+                ],
+            },
+        )
+
+    with (
+        Session(review_engine) as db,
+        httpx.Client(base_url="http://ml", transport=httpx.MockTransport(ml)) as ml_client,
+    ):
+        scope = OrgScope(db, own_org)
+        with pytest.raises(NotFoundError):
+            analyze_source(OrgScope(db, uuid4()), UUID(source_id), ml_client)
+        result = analyze_source(scope, UUID(source_id), ml_client)
+        assert (result.done, result.skipped, result.error) == (2, 1, 0)
+        assert analyze_source(scope, UUID(source_id), ml_client) == result
+        assert set(sent_ids) == review_ids
+        assert len(sent_ids) == 3
+
+
+def test_failed_collection_preserves_data_and_can_retry(sources_api, monkeypatch):
+    client, _, point, _ = sources_api
+    monkeypatch.setattr(
+        yandex_maps,
+        "fetch_html",
+        lambda *_: make_page([make_review()], number=1, offset=0, pages=1, total=1),
+    )
+    source_id = connect(client, point).json()["id"]
+    source_path = f"/sources/{source_id}"
+    before = client.get(source_path).json()
+    fetch_success = yandex_maps.fetch_html
+
+    def fetch_error(url, page):
+        if page == 1:
+            return make_page(
+                [make_review(reviewId="review-2")], number=1, offset=0, pages=2, total=2
+            )
+        raise HTTPError(url, 503, "Unavailable", None, None)
+
+    monkeypatch.setattr(yandex_maps, "fetch_html", fetch_error)
+    assert client.post(f"{source_path}/collect").status_code == 202
+    assert client.get(source_path).json() == {
+        **before,
+        "status": "error",
+        "last_error": "Яндекс Карты вернули HTTP 503",
+    }
+
+    monkeypatch.setattr(yandex_maps, "fetch_html", fetch_success)
+    assert client.post(f"{source_path}/collect").json()["last_error"] is None
+    assert client.get(source_path).json() == before
+
+
+def test_concurrent_start_and_expired_worker(sources_api, review_engine, monkeypatch):
+    client, own_org, point, _ = sources_api
+    started, release = Event(), Event()
+    calls = []
+
+    def fetch(*_):
+        calls.append(1)
+        started.set()
+        assert release.wait(5)
+        return make_page([make_review()], number=1, offset=0, pages=1, total=1)
+
+    monkeypatch.setattr(yandex_maps, "fetch_html", fetch)
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        first = pool.submit(connect, client, point)
+        try:
+            assert started.wait(5)
+            item = client.get("/sources").json()["items"][0]
+            source_id = UUID(item["id"])
+            path = f"/sources/{source_id}"
+            assert item["status"] == "collecting"
+            assert client.post(f"{path}/collect").status_code == 202
+            with review_engine.begin() as db:
+                run_id = db.scalar(
+                    update(Source)
+                    .where(Source.id == source_id)
+                    .values(collection_lease_until=datetime.now(UTC) - timedelta(minutes=1))
+                    .returning(Source.collection_run_id)
+                )
+            assert client.get(path).json()["status"] == "error"
+            assert client.get("/sources", params={"status": "error"}).json()["total"] == 1
+        finally:
+            release.set()
+        assert first.result(timeout=5).status_code == 201
+
+    assert calls == [1]
+    assert client.get(path).json()["reviews_count"] == 0
+    assert client.post(f"{path}/collect").status_code == 202
+    run_collection(own_org, source_id, run_id)
+    assert calls == [1, 1]
+    assert client.get(path).json()["reviews_count"] == 1
+
+
+def test_source_ownership_csv_and_url_validation(sources_api):
+    client, _, point, other_point = sources_api
+    assert connect(client, other_point).status_code == 404
+    assert connect(client, point, "https://example.org/maps/org/1234").status_code == 422
+    assert client.get(f"/sources/{other_point}").status_code == 404
+    assert client.post(f"/sources/{other_point}/collect").status_code == 404
+    assert client.get("/sources", params={"point_id": other_point}).status_code == 404
+    assert client.get("/sources").json()["total"] == 0
+
+    uploaded = client.post(
+        "/imports/csv",
+        data={"point_id": point},
+        files={"file": ("reviews.csv", b"date,text,rating\n2026-12-01,Good,5\n", "text/csv")},
+    )
+    source_id = uploaded.json()["source_id"]
+    item = client.get("/sources").json()["items"][0]
+    assert (item["kind"], item["platform"], item["url"], item["reviews_count"]) == (
+        "csv",
+        None,
+        None,
+        1,
+    )
+    assert client.post(f"/sources/{source_id}/collect").status_code == 409

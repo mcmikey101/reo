@@ -152,7 +152,8 @@ export function PointsPage() {
           <CircleCheck aria-hidden className="size-4 shrink-0 text-pos-tint" strokeWidth={1.75} />
           <output className="min-w-0 flex-1 wrap-anywhere">{notice.message}</output>
           {notice.pointId && (
-            <Link className="rounded-ctl px-2 py-1 font-medium hover:underline focus-visible:outline-white" to={`${paths.sources}?${new URLSearchParams({ point_id: notice.pointId })}`}>
+            <Link className="rounded-ctl px-2 py-1 font-medium hover:underline focus-visible:outline-white"
+              to={`${paths.sources}?${new URLSearchParams({ point_id: notice.pointId, source: 'yandex_maps' })}`}>
               Подключить источник
             </Link>
           )}

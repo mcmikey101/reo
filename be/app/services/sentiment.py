@@ -1,9 +1,9 @@
-"""Анализ выбранного CSV-импорта вне запроса загрузки."""
+"""Общий анализ тональности для CSV-импортов и источников площадки."""
 
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from uuid import UUID
 
 import httpx
@@ -19,14 +19,26 @@ from app.clients.ml import (
     SentimentReview,
     get_sentiment,
 )
-from app.errors import NotFoundError
-from app.models import Review, ReviewImport, ReviewSentiment, Source
+from app.errors import AppError, NotFoundError
+from app.models import Point, Review, ReviewImport, ReviewSentiment, Source
 from app.scope import OrgScope
 from app.services.imports import select_import
-from app.services.sources import select_sources
 
 logger = logging.getLogger(__name__)
 ResultRow = dict[str, UUID | str | float | datetime | None]
+
+# Пачка может ждать несколько попыток ML. Запас позволяет восстановить прерванный запуск.
+ANALYSIS_RUN_LEASE = timedelta(minutes=15)
+
+
+class AnalysisRunExpired(Exception):
+    """Попытка больше не владеет запуском анализа."""
+
+
+class AnalysisBusyError(AppError):
+    status_code = 503
+    code = "analysis_busy"
+    message = "Все обработчики анализа заняты. Повторите запрос позже"
 
 
 @dataclass(frozen=True)
@@ -64,20 +76,21 @@ def analyze_import(
 
 
 def analyze_source(
-    scope: OrgScope, source_id: UUID, client: httpx.Client
+    scope: OrgScope,
+    source_id: UUID,
+    client: httpx.Client,
+    *,
+    renew_run: Callable[[], None] | None = None,
 ) -> ImportSentimentSummary:
-    target = (
-        select_sources(scope)
-        .where(Source.id == source_id, Source.kind == "parser")
-        .with_only_columns(Source.id)
-        .with_for_update(read=True, key_share=True, of=Source)
-    )
     return _analyze_reviews(
         scope,
         Review.source_id == source_id,
         client,
-        target=target,
+        target=_select_parser_source(scope, source_id).with_for_update(
+            read=True, key_share=True, of=Source
+        ),
         missing_message="Источник не найден",
+        renew_run=renew_run,
     )
 
 
@@ -140,6 +153,20 @@ def get_import_sentiment_summary(scope: OrgScope, import_id: UUID) -> ImportSent
         "Импорт не найден",
     )
     return _get_sentiment_summary(scope, Review.import_id == import_id)
+
+
+def get_source_sentiment_summary(scope: OrgScope, source_id: UUID) -> ImportSentimentSummary:
+    _require_target(scope, _select_parser_source(scope, source_id), "Источник не найден")
+    return _get_sentiment_summary(scope, Review.source_id == source_id)
+
+
+def _select_parser_source(scope: OrgScope, source_id: UUID) -> Select[tuple[UUID]]:
+    return (
+        scope.select(Point)
+        .join(Source, Source.point_id == Point.id)
+        .with_only_columns(Source.id, maintain_column_froms=True)
+        .where(Source.id == source_id, Source.kind == "parser")
+    )
 
 
 def _get_sentiment_summary(

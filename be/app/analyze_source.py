@@ -5,15 +5,12 @@ import logging
 import sys
 from uuid import UUID
 
-import httpx
-
-from app.clients.ml import SENTIMENT_TIMEOUT
-from app.config import get_settings
 from app.db import get_sessionmaker
 from app.deps import get_current_user
-from app.errors import NotFoundError
+from app.errors import AppError
 from app.scope import OrgScope
-from app.services.sentiment import analyze_source
+from app.services.sentiment import get_source_sentiment_summary
+from app.services.sources import run_source_analysis, start_source_analysis
 
 
 def main() -> int:
@@ -26,13 +23,21 @@ def main() -> int:
         with db.begin():
             scope = OrgScope(db, get_current_user(db).organization_id)
         try:
-            with httpx.Client(
-                base_url=get_settings().ml_url, timeout=SENTIMENT_TIMEOUT, trust_env=False
-            ) as client:
-                summary = analyze_source(scope, args.source_id, client)
-        except NotFoundError as exc:
+            source, run_id = start_source_analysis(scope, args.source_id)
+            if run_id is None:
+                if source.analysis is not None and source.analysis.status == "running":
+                    print("Анализ источника уже выполняется", file=sys.stderr)
+                    return 1
+                summary = get_source_sentiment_summary(scope, args.source_id)
+        except AppError as exc:
             print(exc.message, file=sys.stderr)
             return 1
+
+    if run_id is not None:
+        summary = run_source_analysis(scope.organization_id, args.source_id, run_id)
+    if summary is None:
+        print("Не удалось завершить анализ источника", file=sys.stderr)
+        return 1
 
     print(
         f"Источник {args.source_id}: done={summary.done}, "

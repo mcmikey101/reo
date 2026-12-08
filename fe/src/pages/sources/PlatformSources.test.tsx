@@ -1,0 +1,148 @@
+import { screen, within } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { http, HttpResponse } from 'msw'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { API_URL } from '../../api/client'
+import type { Source } from '../../api/sources'
+import { demoImportPoint } from '../../mocks/csvImport'
+import { server } from '../../mocks/node'
+import { renderApp } from '../../test/render'
+
+const otherPoint = { ...demoImportPoint, id: 'other-point', name: 'Арбат' }
+const card = 'https://yandex.com/maps/org/akademiya_kofe/106159432918/reviews/'
+const path = API_URL + '/sources'
+const base: Source = {
+  id: 'source-1', point_id: demoImportPoint.id, name: 'Яндекс Карты', url: card, platform: 'yandex_maps',
+  kind: 'parser', status: 'collecting', reviews_count: 0, last_collected_at: null, last_error: null,
+}
+const list = (items: Source[]) => HttpResponse.json({ items, total: items.length, limit: 50, offset: 0 })
+
+describe('Сбор отзывов с площадки', () => {
+  beforeEach(() => {
+    server.use(http.get(API_URL + '/points', () => HttpResponse.json({
+      items: [demoImportPoint, otherPoint], total: 2, limit: 50, offset: 0,
+    })))
+  })
+
+  it('возвращается с дашборда к выбранной точке', async () => {
+    const user = userEvent.setup()
+    renderApp('/sources')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Точка' }), otherPoint.id)
+    await user.click(screen.getByRole('link', { name: 'Дашборд' }))
+    await screen.findByRole('heading', { name: 'Дашборд' })
+    await user.click(screen.getByRole('link', { name: 'Источники' }))
+    expect(await screen.findByRole('combobox', { name: 'Точка' })).toHaveValue(otherPoint.id)
+  })
+
+  it('подключает выбранную точку, отслеживает сбор и показывает реальные состояния обработки', async () => {
+    const user = userEvent.setup()
+    let connected = false
+    const payload = vi.fn<(body: unknown) => void>()
+    const reviewQuery = vi.fn<(id: string | null, offset: string | null) => void>()
+    server.use(
+      http.get(path, ({ request }) => list(connected && new URL(request.url).searchParams.get('point_id') === otherPoint.id
+        ? [{ ...base, point_id: otherPoint.id, status: 'ok', reviews_count: 4 }] : [])),
+      http.post(path, async ({ request }) => {
+        payload(await request.json())
+        connected = true
+        return HttpResponse.json({ ...base, point_id: otherPoint.id }, { status: 201 })
+      }),
+      http.get(API_URL + '/reviews', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        reviewQuery(query.get('source_ids'), query.get('offset'))
+        const offset = Number(query.get('offset'))
+        const states = offset ? ['pending', 'error'] : ['done', 'skipped']
+        return HttpResponse.json({ items: states.map((analysis_status, i) => ({ id: String(offset + i), analysis_status })), total: 4 })
+      }),
+    )
+    renderApp('/sources')
+    await user.selectOptions(await screen.findByRole('combobox', { name: 'Точка' }), otherPoint.id)
+    await user.type(await screen.findByRole('textbox', { name: /Ссылка на организацию/ }), card)
+    await user.click(screen.getByRole('button', { name: 'Подключить и собрать' }))
+    expect(payload).toHaveBeenCalledWith({ point_id: otherPoint.id, url: card, platform: 'yandex_maps' })
+    expect(await screen.findByText('Идёт сбор')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Собрать сейчас' })).not.toBeInTheDocument()
+    expect(await screen.findByText('Сбор завершён', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByText('Обработано: 1 · Ожидают: 1 · Пропущено: 1 · С ошибкой: 1')).toBeInTheDocument()
+    expect(reviewQuery.mock.calls).toEqual([[base.id, '0'], [base.id, '2']])
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Точка' }), demoImportPoint.id)
+    expect(await screen.findByRole('button', { name: 'Подключить и собрать' })).toBeInTheDocument()
+    expect(screen.queryByText('Сохранено отзывов: 4')).not.toBeInTheDocument()
+  }, 15000)
+
+  it('показывает причину ошибки, допускает повтор и исправление ссылки без создания второго источника', async () => {
+    const user = userEvent.setup()
+    const failed = { ...base, status: 'error' as const, last_error: 'Карточка не найдена' }
+    const patch = vi.fn<(body: unknown) => void>()
+    server.use(
+      http.get(path, () => list([failed])),
+      http.post(path + '/' + base.id + '/collect', () => HttpResponse.json({
+        error: { code: 'collection_busy', message: 'Обработчики заняты', details: null },
+      }, { status: 503 })),
+      http.patch(path + '/' + base.id, async ({ request }) => {
+        patch(await request.json())
+        return HttpResponse.json(base, { status: 202 })
+      }),
+    )
+    renderApp('/sources')
+    expect(await screen.findByText('Карточка не найдена')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Повторить сбор' }))
+    expect(await screen.findByText('Обработчики заняты')).toBeInTheDocument()
+    await user.click(screen.getByRole('button', { name: 'Исправить ссылку' }))
+    const input = screen.getByRole('textbox', { name: /Ссылка на организацию/ })
+    const url = 'https://yandex.ru/maps/-/CXDDb01V'
+    await user.clear(input)
+    await user.type(input, url)
+    await user.click(screen.getByRole('button', { name: 'Сохранить и повторить сбор' }))
+    expect(await screen.findByText('Идёт сбор')).toBeInTheDocument()
+    expect(patch).toHaveBeenCalledWith({ url })
+  })
+
+  it('продолжает опрос после временной ошибки API и показывает итог сбора', async () => {
+    let requests = 0
+    server.use(http.get(path, () => {
+      requests++
+      if (requests === 1) return list([base])
+      if (requests === 2) return HttpResponse.json({
+        error: { code: 'unavailable', message: 'Временная ошибка чтения статуса', details: null },
+      }, { status: 503 })
+      return list([{ ...base, status: 'error', last_error: 'Карточка не найдена' }])
+    }))
+
+    renderApp('/sources')
+    expect(await screen.findByText('Идёт сбор')).toBeInTheDocument()
+    expect(await screen.findByText('Временная ошибка чтения статуса', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Повторить сбор' }, { timeout: 5000 })).toBeEnabled()
+    expect(screen.getByText('Карточка не найдена')).toBeInTheDocument()
+  }, 12000)
+
+  it('требует выбрать точку вручную, если точка из ссылки недоступна', async () => {
+    server.use(http.get(`${API_URL}/points/missing-point`, () => HttpResponse.json({
+      error: { code: 'not_found', message: 'Точка не найдена', details: null },
+    }, { status: 404 })))
+    const user = userEvent.setup()
+    renderApp('/sources?point_id=missing-point&source=yandex_maps')
+
+    expect(await screen.findByText('Не удалось загрузить точку по ссылке.')).toBeInTheDocument()
+    const selector = screen.getByRole('combobox', { name: 'Точка' })
+    expect(selector).toHaveValue('')
+    expect(screen.queryByRole('button', { name: 'Подключить и собрать' })).not.toBeInTheDocument()
+    await user.selectOptions(selector, otherPoint.id)
+    expect(await screen.findByRole('button', { name: 'Подключить и собрать' })).toBeVisible()
+  })
+
+  it('различает CSV и приостановленную площадку и оставляет импорт доступным', async () => {
+    server.use(http.get(path, () => list([
+      { ...base, status: 'paused' },
+      { ...base, id: 'csv', kind: 'csv', name: 'Импорт CSV', url: null, platform: null, status: 'ok' },
+    ])))
+    renderApp('/sources')
+    expect(await screen.findByText('Сбор приостановлен')).toBeInTheDocument()
+    const section = within(screen.getByRole('region', { name: 'Источники точки' }))
+    expect(section.getByText('Импорт завершён')).toBeInTheDocument()
+    expect(section.queryByRole('button', { name: /собрать|сбор/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Импорт CSV' })).toBeEnabled()
+  })
+})
+

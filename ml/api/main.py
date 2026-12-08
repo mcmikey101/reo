@@ -1,7 +1,6 @@
 """reo ML-сервис: точка входа FastAPI.
 
-Реализует часть контракта backend <-> ML v0.2 (docs/ml-contract.md):
-GET /health, GET /v1/health и POST /v1/sentiment.
+Контракт backend ↔ ML (docs/ml-contract.md): готовность, тональность и прогноз индекса.
 
 Корень импортов — папка ml/. Запуск из ml/:
     uvicorn api.main:app --host 0.0.0.0 --port 8001
@@ -20,7 +19,9 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
+from api.forecast import router as forecast_router
 from sentiment.model import HuggingFaceSentimentModel, Probabilities
+from tsa.model import MODEL_VERSION as FORECAST_VERSION
 
 logger = logging.getLogger("reo_ml")
 
@@ -230,6 +231,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(title="reo ML", version="0.1.0", lifespan=lifespan)
+app.include_router(forecast_router)
 
 
 def load_sentiment_model() -> SentimentModel:
@@ -291,7 +293,11 @@ def health(request: Request) -> HealthResponse | JSONResponse:
     if model is None:
         body = HealthResponse(status="loading", models={}, mock=False)
         return JSONResponse(status_code=503, content=body.model_dump())
-    return HealthResponse(status="ok", models={"sentiment": model.version}, mock=model.mock)
+    return HealthResponse(
+        status="ok",
+        models={"sentiment": model.version, "forecast": FORECAST_VERSION},
+        mock=model.mock,
+    )
 
 
 @app.post("/v1/sentiment", response_model=SentimentResponse)

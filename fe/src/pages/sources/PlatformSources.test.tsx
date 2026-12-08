@@ -40,15 +40,24 @@ describe('Сбор отзывов с площадки', () => {
     const user = userEvent.setup()
     let connected = false
     const payload = vi.fn<(body: unknown) => void>()
-    let collections = 0
+    let progressRequests = 0
     server.use(
       http.get(path, ({ request }) => list(connected && new URL(request.url).searchParams.get('point_id') === otherPoint.id
         ? [{ ...base, point_id: otherPoint.id, status: 'ok', reviews_count: 4,
-          analysis: { status: ++collections === 1 ? 'running' : 'done', error: null } }] : [])),
+          analysis: { status: progressRequests < 2 ? 'running' : 'done', error: null } }] : [])),
       http.post(path, async ({ request }) => {
         payload(await request.json())
         connected = true
         return HttpResponse.json({ ...base, point_id: otherPoint.id }, { status: 201 })
+      }),
+      http.get(API_URL + '/reviews', ({ request }) => {
+        expect(new URL(request.url).searchParams.get('source_ids')).toBe(base.id)
+        const statuses = ++progressRequests === 1
+          ? ['done', 'pending', 'pending', 'pending'] : ['done', 'skipped', 'done', 'pending']
+        return HttpResponse.json({
+          items: statuses.map((status, i) => ({ id: String(i), analysis_status: status })),
+          total: statuses.length,
+        })
       }),
     )
     renderApp('/sources')
@@ -60,7 +69,12 @@ describe('Сбор отзывов с площадки', () => {
     expect(screen.queryByRole('button', { name: 'Собрать сейчас' })).not.toBeInTheDocument()
     expect(await screen.findByText('Сбор завершён', {}, { timeout: 5000 })).toBeInTheDocument()
     expect(await screen.findByText('Идёт анализ')).toBeInTheDocument()
+    expect(await screen.findByText('Завершено 1 из 4 отзывов')).toBeVisible()
+    const progress = screen.getByRole('progressbar', { name: 'Прогресс анализа отзывов' })
+    expect(progress).toHaveAttribute('value', '1')
+    expect(await screen.findByText('Завершено 3 из 4 отзывов', {}, { timeout: 5000 })).toBeVisible()
     expect(await screen.findByText('Анализ завершён', {}, { timeout: 5000 })).toBeInTheDocument()
+    expect(progress).toHaveAttribute('value', '4')
     await user.selectOptions(screen.getByRole('combobox', { name: 'Точка' }), demoImportPoint.id)
     expect(await screen.findByRole('button', { name: 'Подключить и собрать' })).toBeInTheDocument()
     expect(screen.queryByText('Сохранено отзывов: 4')).not.toBeInTheDocument()

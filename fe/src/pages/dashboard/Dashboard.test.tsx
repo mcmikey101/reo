@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { API_URL } from '../../api/client'
 import { readSelection, type Dashboard } from '../../api/dashboard'
@@ -23,6 +23,11 @@ function result(q: URLSearchParams): Dashboard {
 }
 
 describe('Дашборд по общей выборке', () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
+    HTMLDialogElement.prototype.close ??= function () { this.open = false }
+  })
+
   it('сохраняет фильтры для графика, показателей и перехода к отзывам', async () => {
     const user = userEvent.setup()
     const queries: string[] = []
@@ -101,6 +106,34 @@ describe('Дашборд по общей выборке', () => {
     expect(queries.at(-1)!.has('sentiment')).toBe(false)
   })
 
+  it('сохраняет таблицу и прокрутку дашборда при открытии и закрытии панели', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.get(API_URL + '/dashboard', ({ request }) => HttpResponse.json(result(new URL(request.url).searchParams))),
+      http.get(API_URL + '/reviews', () => HttpResponse.json({ items: [], total: 0 })),
+    )
+    const { router } = renderApp('/dashboard?' + interval)
+    await user.click(await screen.findByRole('button', { name: 'Показать таблицей' }))
+    const table = screen.getByRole('table')
+    const week = within(table).getByRole('link', { name: '2026-11-23' })
+
+    await user.click(week)
+    const panel = await screen.findByRole('dialog', { name: 'Отзывы по выборке' })
+    expect(await within(panel).findByText('В этой выборке нет отзывов.')).toBeVisible()
+    expect(router.state.preventScrollReset).toBe(true)
+    await user.click(within(panel).getByRole('link', { name: 'К дашборду' }))
+    expect(panel).not.toBeInTheDocument()
+    expect(screen.getByRole('table')).toBe(table)
+    expect(router.state.preventScrollReset).toBe(true)
+
+    await user.click(week)
+    const reopened = await screen.findByRole('dialog', { name: 'Отзывы по выборке' })
+    fireEvent(reopened, new Event('cancel', { cancelable: true }))
+    await waitFor(() => expect(reopened).not.toBeInTheDocument())
+    expect(screen.getByRole('table')).toBe(table)
+    expect(router.state.preventScrollReset).toBe(true)
+  })
+
   it('обрабатывает ошибку запроса, повтор, пустую выборку и обратный интервал', async () => {
     const user = userEvent.setup()
     let failed = true
@@ -167,8 +200,6 @@ describe('Дашборд по общей выборке', () => {
 
   it('обновляет показатели и источники при возврате после импорта CSV', async () => {
     const user = userEvent.setup()
-    HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
-    HTMLDialogElement.prototype.close ??= function () { this.open = false }
     const source = {
       id: sourceId, point_id: demoImportPoint.id, kind: 'csv', name: 'Импорт CSV', platform: null, url: null,
       status: 'ok', reviews_count: demoImportResult.imported, last_collected_at: null, last_error: null,

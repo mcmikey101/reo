@@ -108,6 +108,11 @@
     color-scheme: light;
   }
 
+  html:has(.dashboard-reviews:modal) {
+    overflow: hidden;
+    scrollbar-gutter: stable;
+  }
+
   body {
     @apply bg-page font-sans text-body text-ink antialiased;
   }

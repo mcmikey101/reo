@@ -31,23 +31,25 @@ export function DashboardPage() {
 
   const waitingForSources = checkSources && sources.isPending
   const dashboard = useDashboard(params, valid && !showReviews && !waitingForSources)
-  if (showReviews) return <SelectedReviews selection={params} search={search} />
 
   return <>
-    <PageHeader title="Дашборд" description="Показатели по выбранным точкам, источникам и периоду"
-      actions={valid && !waitingForSources && dashboard.data && dashboard.data.kpis.reviews_count > 0 &&
-        <Link className={buttonClass()} to={'?' + selectionParams(dashboard.data.filters) + '&view=reviews'}>
-          Открыть отзывы <ArrowRight aria-hidden className="size-4" />
-        </Link>} />
-    <DashboardFilters selection={selection} sources={sources} onChange={next => setSearch(selectionParams(next), { replace: true })}
-      reset={() => setSearch({}, { replace: true })} />
-    {!valid ? <p role="alert">Проверьте период. Начальная дата должна быть не позже конечной.</p> :
-      waitingForSources || dashboard.isPending ? <output>Загружаем показатели…</output> :
-      dashboard.isError ? <div role="alert" className="rounded-sheet border border-line bg-surface p-5">
-        <p className="mb-3">Не удалось загрузить дашборд. {dashboard.error.message}</p>
-        <button className={buttonClass()} onClick={() => void dashboard.refetch()}>Повторить</button>
-      </div> : dashboard.data.kpis.reviews_count === 0 ?
-        <EmptyState icon={LayoutDashboard} title="Данных для анализа пока нет" text="В этой выборке нет отзывов. Измените точки, источники или период." /> :
-        <DashboardMetrics data={dashboard.data} />}
+    <div className={showReviews ? 'flex min-w-0 flex-col gap-4 2xl:pr-120' : 'flex min-w-0 flex-col gap-4'}>
+      <PageHeader title="Дашборд" description="Показатели по выбранным точкам, источникам и периоду"
+        actions={valid && !waitingForSources && dashboard.data && dashboard.data.kpis.reviews_count > 0 &&
+          <Link className={buttonClass()} to={'?' + selectionParams(dashboard.data.filters) + '&view=reviews'} preventScrollReset>
+            Открыть отзывы <ArrowRight aria-hidden className="size-4" />
+          </Link>} />
+      <DashboardFilters selection={selection} sources={sources} onChange={next => setSearch(selectionParams(next), { replace: true })}
+        reset={() => setSearch({}, { replace: true })} />
+      {!valid ? <p role="alert">Проверьте период. Начальная дата должна быть не позже конечной.</p> :
+        waitingForSources || dashboard.isPending ? <output>Загружаем показатели…</output> :
+        dashboard.isError ? <div role="alert" className="rounded-sheet border border-line bg-surface p-5">
+          <p className="mb-3">Не удалось загрузить дашборд. {dashboard.error.message}</p>
+          <button className={buttonClass()} onClick={() => void dashboard.refetch()}>Повторить</button>
+        </div> : dashboard.data.kpis.reviews_count === 0 ?
+          <EmptyState icon={LayoutDashboard} title="Данных для анализа пока нет" text="В этой выборке нет отзывов. Измените точки, источники или период." /> :
+          <DashboardMetrics data={dashboard.data} />}
+    </div>
+    {showReviews && <SelectedReviews selection={params} search={search} />}
   </>
 }

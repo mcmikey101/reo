@@ -109,6 +109,31 @@ describe('Сбор отзывов с площадки', () => {
     expect(collect).not.toHaveBeenCalled()
   }, 10000)
 
+  it('дожидается анализа после повторного сбора, когда API ещё показывает предыдущую ошибку', async () => {
+    const user = userEvent.setup()
+    const failedAnalysis: Source = { ...base, status: 'ok', reviews_count: 4,
+      analysis: { status: 'error', error: 'Ошибка ML' } }
+    let collectionStarted = false
+    let collectionPolls = 0
+    server.use(
+      http.get(path, () => list([collectionStarted && ++collectionPolls >= 2
+        ? { ...failedAnalysis, analysis: { status: 'done', error: null } }
+        : failedAnalysis])),
+      http.post(path + '/' + base.id + '/collect', () => {
+        collectionStarted = true
+        return HttpResponse.json({ ...failedAnalysis, status: 'collecting' }, { status: 202 })
+      }),
+    )
+
+    renderApp('/sources')
+    await user.click(await screen.findByRole('button', { name: 'Собрать сейчас' }))
+    await screen.findByText('Идёт сбор')
+    await screen.findByText('Сбор завершён', {}, { timeout: 5000 })
+    expect(screen.getByText('Ошибка ML')).toBeVisible()
+    expect(await screen.findByText('Анализ завершён', {}, { timeout: 8000 })).toBeVisible()
+    expect(screen.queryByText('Ошибка ML')).not.toBeInTheDocument()
+  }, 15000)
+
   it('показывает причину ошибки, допускает повтор и исправление ссылки без создания второго источника', async () => {
     const user = userEvent.setup()
     const failed = { ...base, status: 'error' as const, last_error: 'Карточка не найдена' }

@@ -123,11 +123,14 @@ export function useSources(pointId: string) {
       return sources
     },
     refetchInterval: ({ state }) => {
-      if (!state.data?.some(source => collecting(source) || analysisActive(source))) return false
       const { error } = state
-      if (error === null) return 2000
-      return error instanceof ApiError &&
-        (error.kind === 'network' || error.kind === 'timeout' || (error.status ?? 0) >= 500) ? 2000 : false
+      if (error !== null && !(error instanceof ApiError &&
+        (error.kind === 'network' || error.kind === 'timeout' || (error.status ?? 0) >= 500))) return false
+      if (state.data?.some(source => collecting(source) || analysisActive(source))) return 2000
+      // Пока повторный анализ ждёт обработчика, API может возвращать предыдущую ошибку.
+      if (state.data?.some(source => source.status === 'ok' && source.reviews_count > 0 &&
+        source.analysis?.status === 'error')) return 5000
+      return false
     },
   })
 }

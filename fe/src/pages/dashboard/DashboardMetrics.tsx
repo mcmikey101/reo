@@ -29,7 +29,7 @@ function WeeklyChart({ weekly, reviewLink }: Pick<Dashboard, 'weekly'> & {
     </header>
     {table ? <div className="max-h-72 overflow-auto"><table className="w-full text-left text-small tabular-nums">
       <thead><tr><th>Начало недели</th><th>Обработано</th><th>Индекс</th></tr></thead>
-      <tbody>{series.map(w => <tr key={w.week} className="border-t border-line"><td className="py-2"><Link className="underline" to={weekLink(w.week)}>{w.week}</Link></td><td>{w.count}</td><td>{display(w.index)}</td></tr>)}</tbody>
+      <tbody>{series.map(w => <tr key={w.week} className="border-t border-line"><td className="py-2"><Link className="underline" to={weekLink(w.week)} preventScrollReset>{w.week}</Link></td><td>{w.count}</td><td>{display(w.index)}</td></tr>)}</tbody>
     </table></div> : series.some(w => w.index !== null) ? (
       <figure className="flex gap-3" aria-label="Индекс по неделям. Точные значения доступны в таблице.">
         <div aria-hidden className="flex h-40 flex-col justify-between text-axis text-ink-3"><span>100</span><span>50</span><span>0</span></div>
@@ -38,7 +38,7 @@ function WeeklyChart({ weekly, reviewLink }: Pick<Dashboard, 'weekly'> & {
             <div aria-hidden className="pointer-events-none absolute inset-x-0 top-0 flex h-40 flex-col justify-between">
               {[0, 1, 2].map(n => <div key={n} className="border-t border-line" />)}
             </div>
-            {series.map(w => <Link key={w.week} to={weekLink(w.week)} className="relative min-w-16 flex-1 rounded-ctl px-1 text-center hover:bg-hover"
+            {series.map(w => <Link key={w.week} to={weekLink(w.week)} className="relative min-w-16 flex-1 rounded-ctl px-1 text-center hover:bg-hover" preventScrollReset
               aria-label={'Отзывы за неделю с ' + w.week}
               title={w.week + ' · ' + display(w.index) + ' · обработано ' + w.count}>
               <div className="flex h-40 items-end justify-center">
@@ -79,7 +79,7 @@ export function DashboardMetrics({ data }: { data: Dashboard }) {
   return <>
     <dl className="grid gap-3 sm:grid-cols-2 xl:grid-cols-[1.28fr_repeat(4,1fr)]">
       {cards.map(([label, value, note, href]) => <div key={label} className={panel}>
-        <dt className="text-small font-medium text-ink-2">{href ? <Link className="underline" to={href}>{label}</Link> : label}</dt>
+        <dt className="text-small font-medium text-ink-2">{href ? <Link className="underline" to={href} preventScrollReset>{label}</Link> : label}</dt>
         <dd className="my-2 text-3xl font-semibold tabular-nums">{value}</dd><dd className="text-caption text-ink-3">{note}</dd>
       </div>)}
     </dl>
@@ -92,7 +92,7 @@ export function DashboardMetrics({ data }: { data: Dashboard }) {
         </div>
         <dl className="space-y-2">{rows.map(r => <div key={r.label} className="flex justify-between gap-3 text-small">
           <dt className="flex items-center gap-2"><span className={'size-2 rounded-full ' + r.color} />
-            {r.sentiment ? <Link className="underline" to={reviewLink({ sentiment: r.sentiment })}>{r.label}</Link> : r.label}
+            {r.sentiment ? <Link className="underline" to={reviewLink({ sentiment: r.sentiment })} preventScrollReset>{r.label}</Link> : r.label}
           </dt>
           <dd className="font-semibold tabular-nums">{r.count}</dd>
         </div>)}</dl>

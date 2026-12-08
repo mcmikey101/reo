@@ -1,0 +1,130 @@
+import { LoaderCircle, MapPin, RefreshCw } from 'lucide-react'
+import { useState } from 'react'
+import { Link } from 'react-router'
+
+import { ApiError } from '../../api/client'
+import { usePoints } from '../../api/points'
+import { collecting, sourceStatuses, useCollect, useProcessing, useSources, type Source } from '../../api/sources'
+import { buttonClass } from '../../components/button'
+import { paths } from '../../paths'
+
+const fieldClass = 'h-10 w-full rounded-ctl border border-input-line bg-surface px-3 text-body'
+const smallButton = buttonClass({ size: 's' })
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
+
+function ReviewProcessing({ source }: { source: Source }) {
+  const processing = useProcessing(source)
+  const counts = processing.data
+  return (
+    <div className="space-y-1 border-t border-line pt-3 text-small">
+      <div className="flex flex-wrap items-center gap-2">
+        <h4 className="font-semibold">Обработка отзывов</h4>
+        <button type="button" className={smallButton} disabled={processing.isFetching} onClick={() => void processing.refetch()}>
+          <RefreshCw aria-hidden className="size-3.5" />Обновить статус
+        </button>
+      </div>
+      {processing.isPending && <output>Загружаем состояние обработки…</output>}
+      {processing.error && <p role="alert">{processing.error.message}</p>}
+      {counts && <p>Обработано: {counts.done} · Ожидают: {counts.pending} · Пропущено: {counts.skipped} · С ошибкой: {counts.error}</p>}
+    </div>
+  )
+}
+
+function PointSources({ pointId }: { pointId: string }) {
+  const list = useSources(pointId)
+  const collection = useCollect(pointId)
+  const [url, setUrl] = useState('')
+  const [editing, setEditing] = useState(false)
+  const sources = list.data ?? []
+  const platform = sources.find((source) => source.platform === 'yandex_maps')
+  const canEdit = platform?.status === 'error' && !platform.last_collected_at && platform.reviews_count === 0
+  const showForm = list.isSuccess && (!platform || (canEdit && editing))
+  return (
+    <div className="space-y-4">
+      {list.isPending && <output>Загружаем источники…</output>}
+      {list.error && <div role="alert">{list.error.message} <button type="button" className={smallButton} onClick={() => void list.refetch()}>Обновить источники</button></div>}
+      {sources.map((source) => (
+        <article key={source.id} className="space-y-3 rounded-ctl border border-line p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h3 className="font-semibold">{source.name}</h3>
+            <output className="inline-flex items-center gap-1.5 rounded-full bg-surface-2 px-2.5 py-1 text-small">
+              {collecting(source) && <LoaderCircle aria-hidden className="size-4 animate-spin text-warn-spinner" />}
+              {source.kind === 'csv' && source.status === 'ok' ? 'Импорт завершён' : sourceStatuses[source.status]}
+            </output>
+          </div>
+          {source.url && <p className="break-all text-small text-ink-2">{source.url}</p>}
+          <p className="text-small">Сохранено отзывов: {source.reviews_count}
+            {source.last_collected_at && <> · Последнее пополнение: {dateFormat.format(new Date(source.last_collected_at))} МСК</>}
+          </p>
+          {source.last_error && <p role="alert" className="text-small text-neg-ink">{source.last_error}</p>}
+          {source.id === platform?.id && !collecting(source) && source.status !== 'paused' && (
+            <div className="flex flex-wrap gap-2">
+              <button type="button" className={smallButton} disabled={collection.isPending}
+                onClick={() => { setEditing(false); collection.mutate({ action: 'collect', id: source.id }) }}>
+                {source.status === 'error' ? 'Повторить сбор' : 'Собрать сейчас'}
+              </button>
+              {canEdit && !editing && <button type="button" className={smallButton} disabled={collection.isPending}
+                onClick={() => { setUrl(source.url ?? ''); setEditing(true); collection.reset() }}>Исправить ссылку</button>}
+            </div>
+          )}
+          {source.kind === 'parser' && source.reviews_count > 0 && <ReviewProcessing source={source} />}
+        </article>
+      ))}
+      {showForm && (
+        <form className="space-y-2" onSubmit={(event) => {
+          event.preventDefault()
+          if (!url.trim() || collection.isPending) return
+          const input = platform
+            ? { action: 'replace' as const, id: platform.id, url: url.trim() }
+            : { action: 'connect' as const, url: url.trim() }
+          collection.mutate(input, { onSuccess: () => { setEditing(false); setUrl('') } })
+        }}>
+          <label htmlFor="platform-url" className="block text-small font-semibold">Ссылка на организацию в Яндекс Картах</label>
+          <div className="flex flex-wrap items-center gap-2">
+            <input id="platform-url" type="url" required maxLength={2048} value={url} disabled={collection.isPending}
+              className={fieldClass + ' min-w-0 sm:flex-1'} placeholder="https://yandex.ru/maps/org/…"
+              onChange={(event) => { setUrl(event.target.value); collection.reset() }} />
+            <button className={buttonClass({ kind: 'primary' })} disabled={!url.trim() || collection.isPending}>
+              {editing ? 'Сохранить и повторить сбор' : 'Подключить и собрать'}
+            </button>
+            {editing && <button type="button" className={smallButton} disabled={collection.isPending} onClick={() => setEditing(false)}>Отмена</button>}
+          </div>
+        </form>
+      )}
+      {collection.error && <p role="alert" className="text-small text-neg-ink">
+        {collection.error instanceof ApiError && collection.error.status === 422
+          ? 'Укажите полную или короткую HTTPS-ссылку на карточку организации в Яндекс Картах.'
+          : collection.error.message}
+      </p>}
+    </div>
+  )
+}
+
+export function PlatformSources() {
+  const points = usePoints('')
+  const [selectedId, setSelectedId] = useState('')
+  const items = points.data?.pages.flatMap((page) => page.items) ?? []
+  const pointId = items.some((point) => point.id === selectedId) ? selectedId : items[0]?.id ?? ''
+  return (
+    <section aria-labelledby="platform-title" className="max-w-4xl space-y-4 rounded-sheet border border-line bg-surface p-4 sm:p-6">
+      <h2 id="platform-title" className="flex items-center gap-2 text-panel"><MapPin aria-hidden className="size-5" />Источники точки</h2>
+      {points.isPending && <output>Загружаем точки…</output>}
+      {points.error && <div role="alert">{points.error.message} <button type="button" className={smallButton} onClick={() => void points.refetch()}>Обновить точки</button></div>}
+      {points.isSuccess && !items.length && <p>Для подключения площадки добавьте точку в разделе <Link className="underline" to={paths.points}>«Точки»</Link>.</p>}
+      {!!items.length && (
+        <>
+          <label className="block space-y-1 text-small font-semibold">
+            <span>Точка</span>
+            <select className={fieldClass} value={pointId} onChange={(event) => setSelectedId(event.target.value)}>
+              {items.map((point) => <option key={point.id} value={point.id}>{point.name} — {point.address}</option>)}
+            </select>
+          </label>
+          {points.hasNextPage && <button type="button" className={smallButton} disabled={points.isFetchingNextPage}
+            onClick={() => void points.fetchNextPage()}>Загрузить ещё точки</button>}
+          <PointSources key={pointId} pointId={pointId} />
+        </>
+      )}
+    </section>
+  )
+}
+

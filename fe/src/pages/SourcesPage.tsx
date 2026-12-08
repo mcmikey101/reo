@@ -9,6 +9,8 @@ import { PageHeader } from '../components/PageHeader'
 import { saveLastImportReport, useLastImportReport } from '../state/lastImportReport'
 import { CsvImportDialog } from './sources/CsvImportDialog'
 import { CsvImportReport } from './sources/CsvImportReport'
+import { PlatformSources } from './sources/PlatformSources'
+import { sourcesKey } from '../api/sources'
 
 /** M2. Источники — docs/screens.md */
 export function SourcesPage() {
@@ -40,9 +42,9 @@ export function SourcesPage() {
           </button>
         }
       />
-      {report
-        ? <CsvImportReport key={report.result.import_id} report={report} restored={restored} />
-        : <EmptyState icon={Plug} title="Импорт отзывов" text="Загрузите отзывы из CSV для одной из ваших точек." />}
+      {report && <CsvImportReport key={report.result.import_id} report={report} restored={restored} />}
+      <PlatformSources />
+      {!report && <EmptyState icon={Plug} title="Импорт отзывов" text="Загрузите отзывы из CSV для одной из ваших точек." />}
       {(importOpen || linkedPointId) && (
         <CsvImportDialog
           key={linkedPointId}
@@ -50,6 +52,7 @@ export function SourcesPage() {
           onClose={closeImport}
           onImported={(nextReport) => {
             saveLastImportReport(queryClient, nextReport)
+            void queryClient.invalidateQueries({ queryKey: [...sourcesKey, nextReport.result.point_id] })
             setRestored(false)
             closeImport()
           }}

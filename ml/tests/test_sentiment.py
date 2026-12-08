@@ -143,4 +143,8 @@ def test_v1_health_reports_mock_model(client: TestClient) -> None:
     response = client.get("/v1/health")
 
     assert response.status_code == 200
-    assert response.json() == {"status": "ok", "models": {"sentiment": "mock-0.1"}, "mock": True}
+    assert response.json() == {
+        "status": "ok",
+        "models": {"sentiment": "mock-0.1", "forecast": "fc-0.1"},
+        "mock": True,
+    }

@@ -1,0 +1,104 @@
+{
+  "model_version": "fc-0.1",
+  "status": "ok",
+  "history": [
+    {"period": "2026-09-07", "n": 100, "index": 38.0, "trend": 40.0, "seasonal": -3.0},
+    {"period": "2026-09-08", "n": 100, "index": 39.4, "trend": 40.4, "seasonal": -2.0},
+    {"period": "2026-09-09", "n": 100, "index": 40.8, "trend": 40.8, "seasonal": -1.0},
+    {"period": "2026-09-10", "n": 100, "index": 42.2, "trend": 41.2, "seasonal": 0.0},
+    {"period": "2026-09-11", "n": 100, "index": 43.6, "trend": 41.6, "seasonal": 1.0},
+    {"period": "2026-09-12", "n": 100, "index": 45.0, "trend": 42.0, "seasonal": 2.0},
+    {"period": "2026-09-13", "n": 100, "index": 46.4, "trend": 42.4, "seasonal": 3.0},
+    {"period": "2026-09-14", "n": 100, "index": 38.8, "trend": 42.8, "seasonal": -3.0},
+    {"period": "2026-09-15", "n": 100, "index": 40.2, "trend": 43.2, "seasonal": -2.0},
+    {"period": "2026-09-16", "n": 100, "index": 41.6, "trend": 43.6, "seasonal": -1.0},
+    {"period": "2026-09-17", "n": 100, "index": 43.0, "trend": 44.0, "seasonal": 0.0},
+    {"period": "2026-09-18", "n": 100, "index": 44.4, "trend": 44.4, "seasonal": 1.0},
+    {"period": "2026-09-19", "n": 100, "index": 45.8, "trend": 44.8, "seasonal": 2.0},
+    {"period": "2026-09-20", "n": 100, "index": 47.2, "trend": 45.2, "seasonal": 3.0},
+    {"period": "2026-09-21", "n": 100, "index": 41.6, "trend": 45.6, "seasonal": -3.0},
+    {"period": "2026-09-22", "n": 100, "index": 43.0, "trend": 46.0, "seasonal": -2.0},
+    {"period": "2026-09-23", "n": 100, "index": 44.4, "trend": 46.4, "seasonal": -1.0},
+    {"period": "2026-09-24", "n": 100, "index": 45.8, "trend": 46.8, "seasonal": 0.0},
+    {"period": "2026-09-25", "n": 100, "index": 47.2, "trend": 47.2, "seasonal": 1.0},
+    {"period": "2026-09-26", "n": 100, "index": 48.6, "trend": 47.6, "seasonal": 2.0},
+    {"period": "2026-09-27", "n": 100, "index": 50.0, "trend": 48.0, "seasonal": 3.0},
+    {"period": "2026-09-28", "n": 100, "index": 46.4, "trend": 48.4, "seasonal": -3.0},
+    {"period": "2026-09-29", "n": 100, "index": 47.8, "trend": 48.8, "seasonal": -2.0},
+    {"period": "2026-09-30", "n": 100, "index": 49.2, "trend": 49.2, "seasonal": -1.0},
+    {"period": "2026-10-01", "n": 100, "index": 50.6, "trend": 49.6, "seasonal": 0.0},
+    {"period": "2026-10-02", "n": 100, "index": 52.0, "trend": 50.0, "seasonal": 1.0},
+    {"period": "2026-10-03", "n": 100, "index": 53.4, "trend": 50.4, "seasonal": 2.0},
+    {"period": "2026-10-04", "n": 100, "index": 54.8, "trend": 50.8, "seasonal": 3.0},
+    {"period": "2026-10-05", "n": 100, "index": 49.2, "trend": 51.2, "seasonal": -3.0},
+    {"period": "2026-10-06", "n": 100, "index": 50.6, "trend": 51.6, "seasonal": -2.0},
+    {"period": "2026-10-07", "n": 100, "index": 52.0, "trend": 52.0, "seasonal": -1.0},
+    {"period": "2026-10-08", "n": 100, "index": 53.4, "trend": 52.4, "seasonal": 0.0},
+    {"period": "2026-10-09", "n": 100, "index": 54.8, "trend": 52.8, "seasonal": 1.0},
+    {"period": "2026-10-10", "n": 100, "index": 56.2, "trend": 53.2, "seasonal": 2.0},
+    {"period": "2026-10-11", "n": 100, "index": 57.6, "trend": 53.6, "seasonal": 3.0},
+    {"period": "2026-10-12", "n": 100, "index": 50.0, "trend": 54.0, "seasonal": -3.0},
+    {"period": "2026-10-13", "n": 100, "index": 51.4, "trend": 54.4, "seasonal": -2.0},
+    {"period": "2026-10-14", "n": 100, "index": 52.8, "trend": 54.8, "seasonal": -1.0},
+    {"period": "2026-10-15", "n": 100, "index": 54.2, "trend": 55.2, "seasonal": 0.0},
+    {"period": "2026-10-16", "n": 100, "index": 55.6, "trend": 55.6, "seasonal": 1.0},
+    {"period": "2026-10-17", "n": 100, "index": 57.0, "trend": 56.0, "seasonal": 2.0},
+    {"period": "2026-10-18", "n": 100, "index": 58.4, "trend": 56.4, "seasonal": 3.0},
+    {"period": "2026-10-19", "n": 100, "index": 52.8, "trend": 56.8, "seasonal": -3.0},
+    {"period": "2026-10-20", "n": 100, "index": 54.2, "trend": 57.2, "seasonal": -2.0},
+    {"period": "2026-10-21", "n": 100, "index": 55.6, "trend": 57.6, "seasonal": -1.0},
+    {"period": "2026-10-22", "n": 100, "index": 57.0, "trend": 58.0, "seasonal": 0.0},
+    {"period": "2026-10-23", "n": 100, "index": 58.4, "trend": 58.4, "seasonal": 1.0},
+    {"period": "2026-10-24", "n": 100, "index": 59.8, "trend": 58.8, "seasonal": 2.0},
+    {"period": "2026-10-25", "n": 100, "index": 61.2, "trend": 59.2, "seasonal": 3.0},
+    {"period": "2026-10-26", "n": 100, "index": 57.6, "trend": 59.6, "seasonal": -3.0},
+    {"period": "2026-10-27", "n": 100, "index": 59.0, "trend": 60.0, "seasonal": -2.0},
+    {"period": "2026-10-28", "n": 100, "index": 60.4, "trend": 60.4, "seasonal": -1.0},
+    {"period": "2026-10-29", "n": 100, "index": 61.8, "trend": 60.8, "seasonal": 0.0},
+    {"period": "2026-10-30", "n": 100, "index": 63.2, "trend": 61.2, "seasonal": 1.0},
+    {"period": "2026-10-31", "n": 100, "index": 64.6, "trend": 61.6, "seasonal": 2.0},
+    {"period": "2026-11-01", "n": 100, "index": 66.0, "trend": 62.0, "seasonal": 3.0}
+  ],
+  "trend": {
+    "available": true,
+    "reason": null,
+    "direction": "up",
+    "change_per_period": 0.4
+  },
+  "seasonality": {
+    "available": true,
+    "reason": null,
+    "period": 7
+  },
+  "forecast": {
+    "available": true,
+    "reason": null,
+    "model": "weighted_linear_seasonal",
+    "points": [
+      {
+        "period": "2026-11-02",
+        "index": 59.4,
+        "lo": 57.9,
+        "hi": 60.9
+      },
+      {
+        "period": "2026-11-03",
+        "index": 60.8,
+        "lo": 59.3,
+        "hi": 62.3
+      },
+      {
+        "period": "2026-11-04",
+        "index": 62.2,
+        "lo": 60.7,
+        "hi": 63.7
+      },
+      {
+        "period": "2026-11-05",
+        "index": 63.6,
+        "lo": 62.1,
+        "hi": 65.1
+      }
+    ]
+  }
+}

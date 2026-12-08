@@ -154,6 +154,9 @@ def normalize_review(item: dict, timezone: ZoneInfo, review_page_url: str) -> Re
         if type(rating) not in (int, float) or not 1 <= rating <= 5:
             raise ValueError("оценка вне шкалы 1–5")
         rating = float(rating)
+    if text is None and rating is None:
+        raise ValueError("нет текста и оценки")
+
     external_id = item.get("reviewId")
     if (
         not isinstance(external_id, str)

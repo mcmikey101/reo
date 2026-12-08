@@ -9,15 +9,18 @@ from app.clients.yandex_maps import normalize_source_url
 SourceStatus = Literal["checking", "collecting", "ok", "error", "paused"]
 
 
-class SourceCreate(BaseModel):
-    point_id: UUID
-    platform: Literal["yandex_maps"]
+class SourceLink(BaseModel):
     url: str = Field(max_length=2048)
 
     @field_validator("url")
     @classmethod
     def validate_url(cls, value: str) -> str:
         return normalize_source_url(value)
+
+
+class SourceCreate(SourceLink):
+    point_id: UUID
+    platform: Literal["yandex_maps"]
 
 
 class SourceOut(BaseModel):

@@ -92,7 +92,7 @@ def test_connect_collect_again_and_analyze(sources_api, review_engine, monkeypat
     assert client.post(f"{source_path}/collect").status_code == 202
     listed = client.get("/sources", params={"point_id": point, "status": "ok"}).json()
     assert listed["total"] == 1
-    assert listed["items"][0]["reviews_count"] == 3
+    assert listed["items"][0]["reviews_count"] == 2
     assert listed["items"][0]["last_collected_at"] > collected["last_collected_at"]
 
     with Session(review_engine) as db:
@@ -102,7 +102,6 @@ def test_connect_collect_again_and_analyze(sources_api, review_engine, monkeypat
         assert [(r.import_id, r.date, r.text, r.rating) for r in reviews] == [
             (None, date(2024, 12, 1), "Быстро\nобслужили", 5),
             (None, date(2024, 12, 1), None, 5),
-            (None, date(2024, 12, 1), None, None),
         ]
         assert "reviews%5BpublicId%5D=author-1" in reviews[0].url
         review_ids = {str(review.id) for review in reviews}
@@ -126,16 +125,6 @@ def test_connect_collect_again_and_analyze(sources_api, review_engine, monkeypat
                         "probs": {"pos": 1, "neu": 0, "neg": 0},
                         "score": 1,
                     }
-                    if review["rating"] is not None
-                    else {
-                        "id": review["id"],
-                        "status": "skipped",
-                        "reason": "no_text_no_rating",
-                        "method": None,
-                        "label": None,
-                        "probs": None,
-                        "score": None,
-                    }
                     for review in batch
                 ],
             },
@@ -149,10 +138,10 @@ def test_connect_collect_again_and_analyze(sources_api, review_engine, monkeypat
         with pytest.raises(NotFoundError):
             analyze_source(OrgScope(db, uuid4()), UUID(source_id), ml_client)
         result = analyze_source(scope, UUID(source_id), ml_client)
-        assert (result.done, result.skipped, result.error) == (2, 1, 0)
+        assert (result.done, result.skipped, result.error) == (2, 0, 0)
         assert analyze_source(scope, UUID(source_id), ml_client) == result
         assert set(sent_ids) == review_ids
-        assert len(sent_ids) == 3
+        assert len(sent_ids) == 2
 
 
 def test_failed_collection_preserves_data_and_can_retry(sources_api, monkeypatch):
@@ -187,6 +176,54 @@ def test_failed_collection_preserves_data_and_can_retry(sources_api, monkeypatch
     assert client.get(source_path).json() == before
 
 
+def test_can_replace_url_after_failed_first_collection(sources_api, monkeypatch):
+    client, _, point, other_point = sources_api
+
+    def missing_card(url, _):
+        raise HTTPError(url, 404, "Not Found", None, None)
+
+    monkeypatch.setattr(yandex_maps, "fetch_html", missing_card)
+    broken_url = "https://yandex.com/maps/org/missing/999/reviews/"
+    created = connect(client, point, broken_url)
+    source_id = created.json()["id"]
+    path = f"/sources/{source_id}"
+    failed = client.get(path).json()
+    assert failed["status"] == "error"
+    assert failed["reviews_count"] == 0
+    assert failed["last_error"] == "Яндекс Карты вернули HTTP 404"
+
+    duplicate = connect(client, point, CARD_URL)
+    assert duplicate.status_code == 409
+    assert duplicate.json()["error"]["details"] == {"source_id": source_id}
+    assert client.patch(path, json={"url": "https://example.org"}).status_code == 422
+    assert client.patch(f"/sources/{other_point}", json={"url": CARD_URL}).status_code == 404
+
+    def fetch(url, page):
+        assert url == CARD_URL
+        return make_page([make_review()], number=page, offset=0, pages=1, total=1)
+
+    monkeypatch.setattr(yandex_maps, "fetch_html", fetch)
+    response = client.patch(path, json={"url": CARD_URL})
+    assert response.status_code == 202
+    assert response.json() == {
+        **failed,
+        "url": CARD_URL,
+        "status": "collecting",
+        "last_error": None,
+    }
+    collected = client.get(path).json()
+    assert collected["status"] == "ok"
+    assert collected["reviews_count"] == 1
+
+    monkeypatch.setattr(yandex_maps, "fetch_html", missing_card)
+    assert client.post(f"{path}/collect").status_code == 202
+    response = client.patch(path, json={"url": broken_url})
+    assert response.status_code == 409
+    assert response.json()["error"]["code"] == "source_url_conflict"
+    assert client.get(path).json()["url"] == CARD_URL
+    assert client.get(path).json()["reviews_count"] == 1
+
+
 def test_concurrent_start_and_expired_worker(sources_api, review_engine, monkeypatch):
     client, own_org, point, _ = sources_api
     started, release = Event(), Event()
@@ -207,6 +244,8 @@ def test_concurrent_start_and_expired_worker(sources_api, review_engine, monkeyp
             source_id = UUID(item["id"])
             path = f"/sources/{source_id}"
             assert item["status"] == "collecting"
+            assert client.get(f"/points/{point}").json()["data_status"] == "collecting"
+            assert client.patch(path, json={"url": CARD_URL}).status_code == 409
             assert client.post(f"{path}/collect").status_code == 202
             with review_engine.begin() as db:
                 run_id = db.scalar(
@@ -217,6 +256,8 @@ def test_concurrent_start_and_expired_worker(sources_api, review_engine, monkeyp
                 )
             assert client.get(path).json()["status"] == "error"
             assert client.get("/sources", params={"status": "error"}).json()["total"] == 1
+            assert client.get(f"/points/{point}").json()["data_status"] == "error"
+            assert client.get("/points").json()["items"][0]["data_status"] == "error"
         finally:
             release.set()
         assert first.result(timeout=5).status_code == 201

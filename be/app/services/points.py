@@ -119,10 +119,11 @@ def _outputs(scope: OrgScope, points: Sequence[Point]) -> list[PointOut]:
     if not points:
         return []
     counts: dict[UUID, Counter[str]] = defaultdict(Counter)
+    status = Source.effective_status()
     statement = (
-        select(Source.point_id, Source.status, func.count())
+        select(Source.point_id, status, func.count())
         .where(Source.point_id.in_([point.id for point in points]))
-        .group_by(Source.point_id, Source.status)
+        .group_by(Source.point_id, status)
     )
     for point_id, status, count in scope.db.execute(statement):
         counts[point_id][status] = count

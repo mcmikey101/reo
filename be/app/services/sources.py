@@ -1,8 +1,8 @@
 import logging
-from datetime import UTC, timedelta
+from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
-from sqlalchemy import Select, and_, case, func, select, text, update
+from sqlalchemy import Select, func, select, text, update
 from sqlalchemy.dialects.postgresql import insert
 
 from app.clients import yandex_maps
@@ -35,6 +35,12 @@ class CollectionNotSupportedError(AppError):
     message = "Для этого источника сбор недоступен"
 
 
+class SourceUrlConflictError(AppError):
+    status_code = 409
+    code = "source_url_conflict"
+    message = "Ссылку можно изменить после ошибки сбора, пока у источника нет собранных отзывов"
+
+
 class CollectionRunExpired(Exception):
     """Источник удалён или попытка сбора потеряла право на запись."""
 
@@ -53,13 +59,11 @@ def list_sources(scope: OrgScope, params: SourceListParams) -> SourceList:
         scope.get(Point, params.point_id, message="Точка не найдена")
         statement = statement.where(Source.point_id == params.point_id)
     if params.status is not None:
-        statement = statement.where(
-            case((_expired(), "error"), else_=Source.status) == params.status
-        )
+        statement = statement.where(Source.effective_status() == params.status)
 
     total = scope.db.scalar(statement.with_only_columns(func.count())) or 0
     page = (
-        statement.add_columns(_review_count(), _expired())
+        statement.add_columns(_review_count(), Source.collection_expired())
         .order_by(Source.created_at.desc(), Source.id)
         .offset(params.offset)
         .limit(params.limit)
@@ -77,7 +81,9 @@ def list_sources(scope: OrgScope, params: SourceListParams) -> SourceList:
 
 def get_source(scope: OrgScope, source_id: UUID) -> SourceOut:
     row = scope.db.execute(
-        select_sources(scope).where(Source.id == source_id).add_columns(_review_count(), _expired())
+        select_sources(scope)
+        .where(Source.id == source_id)
+        .add_columns(_review_count(), Source.collection_expired())
     ).one_or_none()
     if row is None:
         raise NotFoundError("Источник не найден")
@@ -136,14 +142,7 @@ def create_source(
 def start_collection(
     scope: OrgScope, source_id: UUID, *, allow_start: bool
 ) -> tuple[SourceOut, UUID | None]:
-    source = scope.db.scalar(
-        select_sources(scope).where(Source.id == source_id).with_for_update(of=Source)
-    )
-    if source is None:
-        raise NotFoundError("Источник не найден")
-    if source.kind != "parser" or source.platform != "yandex_maps" or source.status == "paused":
-        raise CollectionNotSupportedError()
-
+    source = _lock_collection_source(scope, source_id)
     now = scope.db.scalar(select(func.clock_timestamp()))
     count = scope.db.scalar(select(func.count()).where(Review.source_id == source.id))
     if source.collection_lease_until is not None and source.collection_lease_until > now:
@@ -151,6 +150,40 @@ def start_collection(
     if not allow_start:
         raise CollectionBusyError()
 
+    return _begin_collection(scope, source, count, now)
+
+
+def replace_source_url(
+    scope: OrgScope, source_id: UUID, url: str, *, allow_start: bool
+) -> tuple[SourceOut, UUID]:
+    source = _lock_collection_source(scope, source_id)
+    status, count = scope.db.execute(
+        select(Source.effective_status(), _review_count()).where(Source.id == source.id)
+    ).one()
+    if status != "error" or source.last_collected_at is not None or count:
+        raise SourceUrlConflictError()
+    if not allow_start:
+        raise CollectionBusyError()
+
+    source.url = url
+    now = scope.db.scalar(select(func.clock_timestamp()))
+    return _begin_collection(scope, source, count, now)
+
+
+def _lock_collection_source(scope: OrgScope, source_id: UUID) -> Source:
+    source = scope.db.scalar(
+        select_sources(scope).where(Source.id == source_id).with_for_update(of=Source)
+    )
+    if source is None:
+        raise NotFoundError("Источник не найден")
+    if source.kind != "parser" or source.platform != "yandex_maps" or source.status == "paused":
+        raise CollectionNotSupportedError()
+    return source
+
+
+def _begin_collection(
+    scope: OrgScope, source: Source, count: int, now: datetime
+) -> tuple[SourceOut, UUID]:
     run_id = uuid4()
     source.status = "collecting"
     source.last_error = None
@@ -241,14 +274,6 @@ def _finish(source: Source, *, error: str | None = None) -> None:
     source.last_error = error
     source.collection_run_id = None
     source.collection_lease_until = None
-
-
-def _expired():
-    return and_(
-        Source.status == "collecting",
-        Source.collection_lease_until.is_not(None),
-        Source.collection_lease_until <= func.now(),
-    )
 
 
 def _review_count():

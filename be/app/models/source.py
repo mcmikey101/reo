@@ -1,7 +1,19 @@
 import uuid
 from datetime import datetime
 
-from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, String, Text, text
+from sqlalchemy import (
+    CheckConstraint,
+    ColumnElement,
+    DateTime,
+    ForeignKey,
+    Index,
+    String,
+    Text,
+    and_,
+    case,
+    func,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TimestampMixin, UUIDPrimaryKeyMixin
@@ -40,3 +52,15 @@ class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     collection_run_id: Mapped[uuid.UUID | None]
     collection_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @classmethod
+    def collection_expired(cls) -> ColumnElement[bool]:
+        return and_(
+            cls.status == "collecting",
+            cls.collection_lease_until.is_not(None),
+            cls.collection_lease_until <= func.statement_timestamp(),
+        )
+
+    @classmethod
+    def effective_status(cls) -> ColumnElement[str]:
+        return case((cls.collection_expired(), "error"), else_=cls.status)

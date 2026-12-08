@@ -8,7 +8,7 @@ from uuid import UUID
 from fastapi import APIRouter, BackgroundTasks, Query
 
 from app.deps import Scope
-from app.schemas.sources import SourceCreate, SourceList, SourceListParams, SourceOut
+from app.schemas.sources import SourceCreate, SourceLink, SourceList, SourceListParams, SourceOut
 from app.services import sources
 
 router = APIRouter(prefix="/sources", tags=["sources"])
@@ -35,6 +35,19 @@ def create_source(data: SourceCreate, scope: Scope, background_tasks: Background
 @router.get("/{source_id}")
 def get_source(source_id: UUID, scope: Scope) -> SourceOut:
     return sources.get_source(scope, source_id)
+
+
+@router.patch("/{source_id}", status_code=202)
+def replace_source_url(
+    source_id: UUID, data: SourceLink, scope: Scope, background_tasks: BackgroundTasks
+) -> SourceOut:
+    return _launch(
+        scope,
+        background_tasks,
+        lambda reserved: sources.replace_source_url(
+            scope, source_id, data.url, allow_start=reserved
+        ),
+    )
 
 
 @router.post("/{source_id}/collect", status_code=202)

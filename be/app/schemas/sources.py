@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field, field_validator
 from app.clients.yandex_maps import normalize_source_url
 
 SourceStatus = Literal["checking", "collecting", "ok", "error", "paused"]
+SourceAnalysisStatus = Literal["pending", "running", "done", "error"]
 
 
 class SourceLink(BaseModel):
@@ -23,6 +24,11 @@ class SourceCreate(SourceLink):
     platform: Literal["yandex_maps"]
 
 
+class SourceAnalysis(BaseModel):
+    status: SourceAnalysisStatus
+    error: str | None = None
+
+
 class SourceOut(BaseModel):
     id: UUID
     point_id: UUID
@@ -34,6 +40,7 @@ class SourceOut(BaseModel):
     reviews_count: int
     last_collected_at: datetime | None
     last_error: str | None
+    analysis: SourceAnalysis | None
 
 
 class SourceListParams(BaseModel):

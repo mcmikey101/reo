@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it } from 'vitest'
 
 import { API_URL } from '../../api/client'
 import { readSelection, type Dashboard } from '../../api/dashboard'
@@ -23,6 +23,11 @@ function result(q: URLSearchParams): Dashboard {
 }
 
 describe('Дашборд по общей выборке', () => {
+  beforeEach(() => {
+    HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
+    HTMLDialogElement.prototype.close ??= function () { this.open = false }
+  })
+
   it('сохраняет фильтры для графика, показателей и перехода к отзывам', async () => {
     const user = userEvent.setup()
     const queries: string[] = []
@@ -46,7 +51,7 @@ describe('Дашборд по общей выборке', () => {
     const table = within(screen.getByRole('table'))
     expect(table.getByRole('row', { name: '2026-11-23 1 0' })).toBeInTheDocument()
     expect(table.getByRole('row', { name: '2026-11-30 0 —' })).toBeInTheDocument()
-    expect(screen.getByText('Отзывы', { selector: 'dt' }).nextElementSibling).toHaveTextContent('2')
+    expect(screen.getByRole('link', { name: 'Отзывы' }).closest('dt')?.nextElementSibling).toHaveTextContent('2')
 
     await user.click(screen.getByRole('link', { name: 'Открыть отзывы' }))
     await screen.findByText('Показано 0 из 0')
@@ -56,6 +61,77 @@ describe('Дашборд по общей выборке', () => {
     await user.click(screen.getByRole('link', { name: 'К дашборду' }))
     expect(router.state.location.search).toContain('source_ids=' + sourceId)
     expect(await screen.findByLabelText('Начало периода')).toHaveValue('2026-11-24')
+  })
+
+  it('открывает отзывы по тональности и неделе, листает страницы и возвращает базовый период', async () => {
+    const user = userEvent.setup()
+    const queries: URLSearchParams[] = []
+    let unavailable = true
+    server.use(
+      http.get(API_URL + '/dashboard', ({ request }) => HttpResponse.json(result(new URL(request.url).searchParams))),
+      http.get(API_URL + '/reviews', ({ request }) => {
+        const params = new URL(request.url).searchParams
+        queries.push(params)
+        if (unavailable) return new HttpResponse(null, { status: 503 })
+        const offset = Number(params.get('offset'))
+        return HttpResponse.json({
+          items: [{ id: String(offset), text: 'Текст отзыва', date: '2026-11-25', rating: 2,
+            point: { name: 'Точка' }, source: { name: 'Яндекс Карты' }, sentiment: 'negative',
+            analysis_status: 'done', url: 'https://example.com/review' }],
+          total: 11,
+        })
+      }),
+    )
+    const { router } = renderApp('/dashboard?' + interval + '&source_ids=' + sourceId)
+    await user.click(await screen.findByRole('link', { name: 'Доля негатива' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Не удалось загрузить отзывы')
+    unavailable = false
+    await user.click(screen.getByRole('button', { name: 'Повторить' }))
+    await screen.findByText('Точка · Яндекс Карты')
+    expect(screen.getByText('2026-11-25 · 2 из 5 · Негативная')).toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Открыть оригинал' })).toHaveAttribute('href', 'https://example.com/review')
+    await user.click(screen.getByRole('link', { name: 'Следующая' }))
+    await screen.findByText('Показано 11–11 из 11')
+    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({
+      sentiment: 'negative', offset: '10', limit: '10', source_ids: sourceId,
+    })
+    await user.click(screen.getByRole('link', { name: 'К дашборду' }))
+    expect(router.state.location.search).toBe('?' + interval + '&source_ids=' + sourceId)
+    await user.click(await screen.findByRole('link', { name: 'Отзывы за неделю с 2026-11-23' }))
+    await screen.findByText('Точка · Яндекс Карты')
+    expect(Object.fromEntries(queries.at(-1)!)).toMatchObject({
+      chart_date_from: '2026-11-23', chart_date_to: '2026-11-29',
+      date_from: '2026-11-24', date_to: '2026-12-08', source_ids: sourceId,
+    })
+    expect(queries.at(-1)!.has('sentiment')).toBe(false)
+  })
+
+  it('сохраняет таблицу и прокрутку дашборда при открытии и закрытии панели', async () => {
+    const user = userEvent.setup()
+    server.use(
+      http.get(API_URL + '/dashboard', ({ request }) => HttpResponse.json(result(new URL(request.url).searchParams))),
+      http.get(API_URL + '/reviews', () => HttpResponse.json({ items: [], total: 0 })),
+    )
+    const { router } = renderApp('/dashboard?' + interval)
+    await user.click(await screen.findByRole('button', { name: 'Показать таблицей' }))
+    const table = screen.getByRole('table')
+    const week = within(table).getByRole('link', { name: '2026-11-23' })
+
+    await user.click(week)
+    const panel = await screen.findByRole('dialog', { name: 'Отзывы по выборке' })
+    expect(await within(panel).findByText('В этой выборке нет отзывов.')).toBeVisible()
+    expect(router.state.preventScrollReset).toBe(true)
+    await user.click(within(panel).getByRole('link', { name: 'К дашборду' }))
+    expect(panel).not.toBeInTheDocument()
+    expect(screen.getByRole('table')).toBe(table)
+    expect(router.state.preventScrollReset).toBe(true)
+
+    await user.click(week)
+    const reopened = await screen.findByRole('dialog', { name: 'Отзывы по выборке' })
+    fireEvent(reopened, new Event('cancel', { cancelable: true }))
+    await waitFor(() => expect(reopened).not.toBeInTheDocument())
+    expect(screen.getByRole('table')).toBe(table)
+    expect(router.state.preventScrollReset).toBe(true)
   })
 
   it('обрабатывает ошибку запроса, повтор, пустую выборку и обратный интервал', async () => {
@@ -118,14 +194,12 @@ describe('Дашборд по общей выборке', () => {
       expect(router.state.location.search).not.toContain('source_ids=')
     })
     expect(screen.getByText('Источники · Все источники')).toBeInTheDocument()
-    expect(screen.getByText('Отзывы', { selector: 'dt' }).nextElementSibling).toHaveTextContent('8')
+    expect(screen.getByRole('link', { name: 'Отзывы' }).closest('dt')?.nextElementSibling).toHaveTextContent('8')
     expect(requests.filter(query => query.get('point_ids') === otherPoint.id).map(query => query.get('source_ids'))).toEqual([null])
   })
 
   it('обновляет показатели и источники при возврате после импорта CSV', async () => {
     const user = userEvent.setup()
-    HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
-    HTMLDialogElement.prototype.close ??= function () { this.open = false }
     const source = {
       id: sourceId, point_id: demoImportPoint.id, kind: 'csv', name: 'Импорт CSV', platform: null, url: null,
       status: 'ok', reviews_count: demoImportResult.imported, last_collected_at: null, last_error: null,
@@ -160,7 +234,7 @@ describe('Дашборд по общей выборке', () => {
 
     await router.navigate(-1)
     await screen.findByText('Средний рейтинг')
-    expect(screen.getByText('Отзывы', { selector: 'dt' }).nextElementSibling).toHaveTextContent('3')
+    expect(screen.getByRole('link', { name: 'Отзывы' }).closest('dt')?.nextElementSibling).toHaveTextContent('3')
     await user.click(screen.getByText('Источники · Все источники'))
     expect(await screen.findByRole('checkbox', { name: /Импорт CSV/ })).toBeInTheDocument()
   })

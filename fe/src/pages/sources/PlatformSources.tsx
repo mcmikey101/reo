@@ -1,10 +1,10 @@
-import { LoaderCircle, MapPin, RefreshCw } from 'lucide-react'
+import { LoaderCircle, MapPin } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
 
 import { ApiError } from '../../api/client'
 import { usePoint, usePoints } from '../../api/points'
-import { collecting, sourceStatuses, useCollect, useProcessing, useSources, type Source } from '../../api/sources'
+import { analysisStatuses, collecting, sourceStatuses, useCollect, useSourceAnalysisProgress, useSources, type Source } from '../../api/sources'
 import { buttonClass } from '../../components/button'
 import { paths } from '../../paths'
 
@@ -12,20 +12,15 @@ const fieldClass = 'h-10 w-full rounded-ctl border border-input-line bg-surface 
 const smallButton = buttonClass({ size: 's' })
 const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Europe/Moscow', dateStyle: 'short', timeStyle: 'short' })
 
-function ReviewProcessing({ source }: { source: Source }) {
-  const processing = useProcessing(source)
-  const counts = processing.data
+function AnalysisProgress({ source }: { source: Source }) {
+  const progress = useSourceAnalysisProgress(source)
+  const completed = source.analysis?.status === 'done' ? source.reviews_count : progress.data ?? undefined
   return (
-    <div className="space-y-1 border-t border-line pt-3 text-small">
-      <div className="flex flex-wrap items-center gap-2">
-        <h4 className="font-semibold">Обработка отзывов</h4>
-        <button type="button" className={smallButton} disabled={processing.isFetching} onClick={() => void processing.refetch()}>
-          <RefreshCw aria-hidden className="size-3.5" />Обновить статус
-        </button>
-      </div>
-      {processing.isPending && <output>Загружаем состояние обработки…</output>}
-      {processing.error && <p role="alert">{processing.error.message}</p>}
-      {counts && <p>Обработано: {counts.done} · Ожидают: {counts.pending} · Пропущено: {counts.skipped} · С ошибкой: {counts.error}</p>}
+    <div className="space-y-1">
+      <progress aria-label="Прогресс анализа отзывов" max={source.reviews_count} value={completed}
+        className="block h-2 w-full overflow-hidden rounded-full accent-accent" />
+      {completed !== undefined && <p className="text-ink-2">Завершено {completed} из {source.reviews_count} отзывов</p>}
+      {completed === undefined && progress.isError && <p className="text-ink-2">Счётчик временно недоступен</p>}
     </div>
   )
 }
@@ -67,7 +62,23 @@ function PointSources({ pointId }: { pointId: string }) {
                 onClick={() => { setUrl(source.url ?? ''); setEditing(true); collection.reset() }}>Исправить ссылку</button>}
             </div>
           )}
-          {source.kind === 'parser' && source.reviews_count > 0 && <ReviewProcessing source={source} />}
+          {source.analysis && source.reviews_count > 0 && (
+            <div className="space-y-2 border-t border-line pt-3 text-small">
+              <output className="flex items-center gap-1.5">
+                {source.analysis.status === 'running' && <LoaderCircle aria-hidden className="size-4 animate-spin text-warn-spinner" />}
+                {analysisStatuses[source.analysis.status]}
+              </output>
+              {(source.analysis.status === 'running' || source.analysis.status === 'done') && <AnalysisProgress source={source} />}
+              {source.analysis.error && <p role="alert" className="text-neg-ink">{source.analysis.error}</p>}
+              {!collecting(source) && source.status !== 'paused' &&
+                (source.analysis.status === 'pending' || source.analysis.status === 'error') && (
+                <button type="button" className={smallButton} disabled={collection.isPending}
+                  onClick={() => collection.mutate({ action: 'analyze', id: source.id })}>
+                  {source.analysis.status === 'error' ? 'Повторить анализ' : 'Запустить анализ'}
+                </button>
+              )}
+            </div>
+          )}
         </article>
       ))}
       {showForm && (

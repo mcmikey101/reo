@@ -255,7 +255,9 @@ def test_forecast_returns_available_curves_and_interval(review_api, sources, for
     }
 
 
-@pytest.mark.parametrize("issue", ["timeout", "http", "json", "history", "interval", "future"])
+@pytest.mark.parametrize(
+    "issue", ["timeout", "http", "json", "history", "interval", "future", "horizon"]
+)
 def test_forecast_failure_preserves_facts_and_can_recover(review_api, sources, forecast_ml, issue):
     requests = 0
 
@@ -277,6 +279,8 @@ def test_forecast_failure_preserves_facts_and_can_recover(review_api, sources, f
                 body["forecast"]["points"][0]["lo"] = 80.0
             if issue == "future":
                 body["forecast"]["points"][0]["period"] = body["history"][-1]["period"]
+            if issue == "horizon":
+                body["forecast"]["points"].pop()
         return httpx.Response(200, json=body)
 
     forecast_ml(respond)

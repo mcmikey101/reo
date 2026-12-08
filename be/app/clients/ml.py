@@ -90,11 +90,10 @@ def get_forecast(base_url: str, request: ForecastRequest) -> MlForecast:
         raise ForecastError("История прогноза не соответствует запросу")
 
     points = forecast.forecast.points
+    expected_count = request.horizon if forecast.forecast.available else 0
     last_week = request.series[-1].period.toordinal()
-    if (
-        forecast.forecast.available != bool(points)
-        or len(points) > request.horizon
-        or any(point.period.toordinal() != last_week + 7 * i for i, point in enumerate(points, 1))
+    if len(points) != expected_count or any(
+        point.period.toordinal() != last_week + 7 * i for i, point in enumerate(points, 1)
     ):
         raise ForecastError("Прогнозные недели не соответствуют запросу")
     return forecast

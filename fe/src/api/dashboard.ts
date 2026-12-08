@@ -50,10 +50,11 @@ function invalidResponse() {
 
 const isCount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 const nullableNumber = (n: unknown) => n === null || Number.isFinite(n)
+export const dashboardKey = ['dashboard'] as const
 
 export function useDashboard(params: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['dashboard', params], enabled, retry: false,
+    queryKey: [...dashboardKey, 'metrics', params], enabled, retry: false,
     queryFn: async ({ signal }) => {
       const data = await apiGet('/dashboard?' + params, { signal }) as Dashboard | null
       const k = data?.kpis
@@ -71,9 +72,9 @@ export function useDashboard(params: string, enabled: boolean) {
 
 export interface SourceOption { id: string; name: string; point_id: string }
 
-export function useDashboardSources() {
+export function useDashboardSources(enabled: boolean) {
   return useQuery({
-    queryKey: ['dashboard-source-options'], retry: false,
+    queryKey: [...dashboardKey, 'sources'], enabled, retry: false,
     queryFn: async ({ signal }) => {
       const sources: SourceOption[] = []
       let offset = 0
@@ -93,7 +94,7 @@ interface ReviewPreview { id: string; text: string | null; rating: number | null
 
 export function useSelectedReviews(params: string) {
   return useQuery({
-    queryKey: ['dashboard-reviews', params], retry: false,
+    queryKey: [...dashboardKey, 'reviews', params], retry: false,
     queryFn: async ({ signal }) => {
       const page = await apiGet('/reviews?' + params + '&limit=10', { signal }) as { items: ReviewPreview[]; total: number } | null
       if (!page || !isCount(page.total) || !Array.isArray(page.items) || !page.items.every(r => r && typeof r.id === 'string' &&

@@ -1,7 +1,8 @@
 import { ArrowLeft, ArrowRight, LayoutDashboard } from 'lucide-react'
+import { useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import { readSelection, selectionParams, useDashboard, useSelectedReviews } from '../api/dashboard'
+import { readSelection, selectionParams, useDashboard, useDashboardSources, useSelectedReviews } from '../api/dashboard'
 import { buttonClass } from '../components/button'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
@@ -29,23 +30,37 @@ function SelectedReviews({ params }: { params: string }) {
 
 export function DashboardPage() {
   const [search, setSearch] = useSearchParams()
-  const selection = readSelection(search)
-  const params = selectionParams(selection).toString()
-  const valid = !!selection.date_from && selection.date_from <= selection.date_to
+  const urlSelection = readSelection(search)
+  const valid = !!urlSelection.date_from && urlSelection.date_from <= urlSelection.date_to
   const showReviews = search.get('view') === 'reviews' && valid
-  const dashboard = useDashboard(params, valid && !showReviews)
+  const sources = useDashboardSources(!showReviews)
+  const { point_ids: pointIds, source_ids: sourceIds } = urlSelection
+  const checkSources = !showReviews && pointIds.length > 0 && sourceIds.length > 0
+  const availableSources = sources.data
+  const selectedSourceIds = checkSources && availableSources
+    ? sourceIds.filter(id => availableSources.some(source => source.id === id && pointIds.includes(source.point_id)))
+    : sourceIds
+  const selection = { ...urlSelection, source_ids: selectedSourceIds }
+  const params = selectionParams(selection).toString()
+  const removedSources = selectedSourceIds.length !== sourceIds.length
+  useEffect(() => {
+    if (removedSources) setSearch(params, { replace: true })
+  }, [params, removedSources, setSearch])
+
+  const waitingForSources = checkSources && sources.isPending
+  const dashboard = useDashboard(params, valid && !showReviews && !waitingForSources)
   if (showReviews) return <SelectedReviews params={params} />
 
   return <>
     <PageHeader title="Дашборд" description="Показатели по выбранным точкам, источникам и периоду"
-      actions={valid && dashboard.data && dashboard.data.kpis.reviews_count > 0 &&
+      actions={valid && !waitingForSources && dashboard.data && dashboard.data.kpis.reviews_count > 0 &&
         <Link className={buttonClass()} to={'?' + selectionParams(dashboard.data.filters) + '&view=reviews'}>
           Открыть отзывы <ArrowRight aria-hidden className="size-4" />
         </Link>} />
-    <DashboardFilters selection={selection} onChange={next => setSearch(selectionParams(next), { replace: true })}
+    <DashboardFilters selection={selection} sources={sources} onChange={next => setSearch(selectionParams(next), { replace: true })}
       reset={() => setSearch({}, { replace: true })} />
     {!valid ? <p role="alert">Проверьте период. Начальная дата должна быть не позже конечной.</p> :
-      dashboard.isPending ? <output>Загружаем показатели…</output> :
+      waitingForSources || dashboard.isPending ? <output>Загружаем показатели…</output> :
       dashboard.isError ? <div role="alert" className="rounded-sheet border border-line bg-surface p-5">
         <p className="mb-3">Не удалось загрузить дашборд. {dashboard.error.message}</p>
         <button className={buttonClass()} onClick={() => void dashboard.refetch()}>Повторить</button>

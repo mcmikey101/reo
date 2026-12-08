@@ -1,11 +1,11 @@
-import { fireEvent, screen, within } from '@testing-library/react'
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 
 import { API_URL } from '../../api/client'
 import { readSelection, type Dashboard } from '../../api/dashboard'
-import { demoImportPoint } from '../../mocks/csvImport'
+import { demoImportPoint, demoImportResult } from '../../mocks/csvImport'
 import { server } from '../../mocks/node'
 import { renderApp } from '../../test/render'
 
@@ -80,5 +80,88 @@ describe('Дашборд по общей выборке', () => {
     fireEvent.change(screen.getByLabelText('Конец периода'), { target: { value: '2026-12-12' } })
     await screen.findByText('Данных для анализа пока нет')
     expect(requests.at(-1)).toContain('date_from=2026-12-11&date_to=2026-12-12')
+  })
+
+  it('сбрасывает несовместимый источник, когда список загружается после смены точки', async () => {
+    const user = userEvent.setup()
+    const otherPoint = { ...demoImportPoint, id: 'a0000000-0000-4000-8000-000000000202', name: 'Зерно на Арбате' }
+    const requests: URLSearchParams[] = []
+    let respond!: () => void
+    const pending = new Promise<void>(resolve => { respond = resolve })
+    server.use(
+      http.get(API_URL + '/dashboard', ({ request }) => {
+        const query = new URL(request.url).searchParams
+        requests.push(query)
+        const data = result(query)
+        if (query.has('point_ids') && query.has('source_ids')) data.kpis.reviews_count = 0
+        return HttpResponse.json(data)
+      }),
+      http.get(API_URL + '/points', () => HttpResponse.json({
+        items: [demoImportPoint, otherPoint], offset: 0, limit: 50, total: 2,
+      })),
+      http.get(API_URL + '/sources', async () => {
+        await pending
+        return HttpResponse.json({ items: [{ id: sourceId, point_id: demoImportPoint.id, name: 'Импорт CSV' }], total: 1 })
+      }),
+    )
+    const { router } = renderApp('/dashboard?' + interval + '&source_ids=' + sourceId)
+    try {
+      await screen.findByText('Средний рейтинг')
+      await user.click(screen.getByText('Точки · Все точки'))
+      await user.click(await screen.findByRole('checkbox', { name: /Зерно на Арбате/ }))
+      expect(screen.getByText('Загружаем показатели…')).toBeInTheDocument()
+    } finally { respond() }
+
+    await screen.findByText('Средний рейтинг')
+    await waitFor(() => {
+      expect(router.state.location.search).toContain('point_ids=' + otherPoint.id)
+      expect(router.state.location.search).not.toContain('source_ids=')
+    })
+    expect(screen.getByText('Источники · Все источники')).toBeInTheDocument()
+    expect(screen.getByText('Отзывы', { selector: 'dt' }).nextElementSibling).toHaveTextContent('8')
+    expect(requests.filter(query => query.get('point_ids') === otherPoint.id).map(query => query.get('source_ids'))).toEqual([null])
+  })
+
+  it('обновляет показатели и источники при возврате после импорта CSV', async () => {
+    const user = userEvent.setup()
+    HTMLDialogElement.prototype.showModal ??= function () { this.open = true }
+    HTMLDialogElement.prototype.close ??= function () { this.open = false }
+    const source = {
+      id: sourceId, point_id: demoImportPoint.id, kind: 'csv', name: 'Импорт CSV', platform: null, url: null,
+      status: 'ok', reviews_count: demoImportResult.imported, last_collected_at: null, last_error: null,
+    }
+    let imported = false
+    server.use(
+      http.get(API_URL + '/dashboard', ({ request }) => {
+        const data = result(new URL(request.url).searchParams)
+        data.kpis.reviews_count = imported ? demoImportResult.imported : 0
+        return HttpResponse.json(data)
+      }),
+      http.get(API_URL + '/points', () => HttpResponse.json({ items: [demoImportPoint], offset: 0, limit: 50, total: 1 })),
+      http.get(API_URL + '/sources', () => HttpResponse.json({ items: imported ? [source] : [], total: imported ? 1 : 0 })),
+      http.post(API_URL + '/imports/csv', () => {
+        imported = true
+        return HttpResponse.json(demoImportResult, { status: 201 })
+      }),
+    )
+    const { router } = renderApp('/dashboard?' + interval)
+    await screen.findByText('Данных для анализа пока нет')
+    await user.click(screen.getByText('Источники · Все источники'))
+    await screen.findByText('Нет источников для выбора')
+    await user.click(screen.getByRole('link', { name: 'Источники' }))
+    await user.click(await screen.findByRole('button', { name: 'Импорт CSV' }))
+    const dialog = within(screen.getByRole('dialog', { name: 'Импорт отзывов из CSV' }))
+    await dialog.findByRole('option', { name: /Зерно на Тверской/ })
+    await user.selectOptions(dialog.getByRole('combobox'), demoImportPoint.id)
+    await user.upload(dialog.getByLabelText('CSV-файл'),
+      new File(['date,text,rating\n2026-12-06,Хороший кофе,5'], 'reviews.csv', { type: 'text/csv' }))
+    await user.click(dialog.getByRole('button', { name: 'Импортировать' }))
+    await screen.findByRole('region', { name: 'Импорт завершён' })
+
+    await router.navigate(-1)
+    await screen.findByText('Средний рейтинг')
+    expect(screen.getByText('Отзывы', { selector: 'dt' }).nextElementSibling).toHaveTextContent('3')
+    await user.click(screen.getByText('Источники · Все источники'))
+    expect(await screen.findByRole('checkbox', { name: /Импорт CSV/ })).toBeInTheDocument()
   })
 })

@@ -1,7 +1,7 @@
 import { ChevronDown, RotateCcw } from 'lucide-react'
 import { type ReactNode } from 'react'
 
-import { useDashboardSources, type Selection } from '../../api/dashboard'
+import type { Selection, useDashboardSources } from '../../api/dashboard'
 import { usePoints } from '../../api/points'
 import { buttonClass } from '../../components/button'
 
@@ -27,19 +27,18 @@ function Choices({ title, all, ids, options, onChange, children }: {
   </details>
 }
 
-export function DashboardFilters({ selection, onChange, reset }: {
-  selection: Selection; onChange: (value: Selection) => void; reset: () => void
+export function DashboardFilters({ selection, sources, onChange, reset }: {
+  selection: Selection; sources: ReturnType<typeof useDashboardSources>
+  onChange: (value: Selection) => void; reset: () => void
 }) {
   const points = usePoints('')
-  const sources = useDashboardSources()
   const pointList = points.data?.pages.flatMap(p => p.items) ?? []
   const names = new Map(pointList.map(p => [p.id, p.name]))
   const available = (sources.data ?? []).filter(s => !selection.point_ids.length || selection.point_ids.includes(s.point_id))
 
   return <section aria-label="Фильтры дашборда" className="grid gap-3 rounded-sheet border border-line bg-surface p-4 sm:grid-cols-2 xl:grid-cols-[1fr_1fr_auto_auto_auto] xl:items-end">
     <Choices title="Точки" all="Все точки" ids={selection.point_ids} options={pointList.map(p => ({ id: p.id, label: p.name + ' — ' + p.address }))}
-      onChange={ids => onChange({ ...selection, point_ids: ids,
-        source_ids: ids.length && sources.data ? selection.source_ids.filter(id => sources.data.some(s => s.id === id && ids.includes(s.point_id))) : selection.source_ids })}>
+      onChange={ids => onChange({ ...selection, point_ids: ids })}>
       {points.isPending && <output>Загружаем точки…</output>}
       {points.error && <button className={buttonClass({ size: 's' })} onClick={() => void points.refetch()}>Повторить загрузку точек</button>}
       {points.hasNextPage && <button className={buttonClass({ size: 's' })} disabled={points.isFetchingNextPage} onClick={() => void points.fetchNextPage()}>Ещё точки</button>}

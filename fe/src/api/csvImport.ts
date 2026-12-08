@@ -1,6 +1,7 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 
 import { ApiError, apiRequest } from './client'
+import { dashboardKey } from './dashboard'
 import { pointsKey } from './points'
 
 export const MAX_CSV_BYTES = 10 * 1024 * 1024
@@ -58,6 +59,9 @@ export function useCsvImport() {
       }
       return result
     },
-    onSuccess: () => { void client.invalidateQueries({ queryKey: pointsKey }) },
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: pointsKey })
+      void client.invalidateQueries({ queryKey: dashboardKey })
+    },
   })
 }

@@ -20,8 +20,11 @@ export function sourceHandlers() {
 
   return [
     http.get(path, ({ request }) => {
-      const pointId = new URL(request.url).searchParams.get('point_id')
-      const items = [...sources.values()].filter((s) => s.point_id === pointId)
+      const params = new URL(request.url).searchParams
+      const pointId = params.get('point_id')
+      const offset = Number(params.get('offset') ?? 0)
+      const limit = Number(params.get('limit') ?? 50)
+      const items = [...sources.values()].filter((s) => !pointId || s.point_id === pointId)
       for (const source of items) {
         const time = jobs.get(source.id)
         if (time !== undefined && Date.now() - time >= 1500) {
@@ -31,7 +34,7 @@ export function sourceHandlers() {
           source.reviews_count = 3
         }
       }
-      return HttpResponse.json({ items, total: items.length, limit: 50, offset: 0 })
+      return HttpResponse.json({ items: items.slice(offset, offset + limit), total: items.length, limit, offset })
     }),
     http.post(path, async ({ request }) => {
       const { point_id, url } = await request.json() as { point_id: string; url: string }

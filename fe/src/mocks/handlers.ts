@@ -23,11 +23,6 @@ export const handlers = [
       average_rating: null, positive_share_pct: null, negative_share_pct: null },
     sentiment_counts: { positive: 0, neutral: 0, negative: 0 }, weekly: [],
   })),
-  http.get(`${API_URL}/sources`, ({ request }) => {
-    if (!new URL(request.url).searchParams.has('point_id')) {
-      return HttpResponse.json({ items: [], total: 0, limit: 200, offset: 0 })
-    }
-  }),
   http.get(`${API_URL}/health`, () => {
     switch (healthScenario()) {
       case 'down':

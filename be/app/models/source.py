@@ -11,6 +11,7 @@ from sqlalchemy import (
     Text,
     and_,
     case,
+    false,
     func,
     text,
 )
@@ -52,6 +53,9 @@ class Source(UUIDPrimaryKeyMixin, TimestampMixin, Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     collection_run_id: Mapped[uuid.UUID | None]
     collection_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    analysis_run_id: Mapped[uuid.UUID | None]
+    analysis_lease_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    analysis_failed: Mapped[bool] = mapped_column(server_default=false())
 
     @classmethod
     def collection_expired(cls) -> ColumnElement[bool]:

@@ -1,5 +1,4 @@
 import logging
-from datetime import timedelta
 from uuid import UUID, uuid4
 
 import httpx
@@ -8,7 +7,7 @@ from sqlalchemy import func, select, update
 from app.clients.ml import SENTIMENT_TIMEOUT
 from app.config import get_settings
 from app.db import get_sessionmaker
-from app.errors import AppError, NotFoundError
+from app.errors import NotFoundError
 from app.models import Review, ReviewImport, ReviewSentiment
 from app.schemas.imports import (
     ImportAnalysis,
@@ -18,22 +17,16 @@ from app.schemas.imports import (
 )
 from app.scope import OrgScope
 from app.services.imports import select_import
-from app.services.sentiment import ImportSentimentSummary, analyze_import, satisfaction_index
+from app.services.sentiment import (
+    ANALYSIS_RUN_LEASE,
+    AnalysisBusyError,
+    AnalysisRunExpired,
+    ImportSentimentSummary,
+    analyze_import,
+    satisfaction_index,
+)
 
 logger = logging.getLogger(__name__)
-
-# Пачка может ждать несколько попыток ML. Запас позволяет восстановить прерванный запуск.
-RUN_LEASE = timedelta(minutes=15)
-
-
-class AnalysisRunExpired(Exception):
-    """Попытка больше не владеет запуском анализа."""
-
-
-class AnalysisBusyError(AppError):
-    status_code = 503
-    code = "analysis_busy"
-    message = "Все обработчики анализа заняты. Повторите запрос позже"
 
 
 def get_import_analysis(scope: OrgScope, import_id: UUID) -> ImportAnalysis:
@@ -53,7 +46,9 @@ def start_import_analysis(
 
     run_id = uuid4()
     report.analysis_run_id = run_id
-    report.analysis_lease_until = scope.db.scalar(select(func.clock_timestamp())) + RUN_LEASE
+    report.analysis_lease_until = (
+        scope.db.scalar(select(func.clock_timestamp())) + ANALYSIS_RUN_LEASE
+    )
     report.analysis_failed = False
     scope.db.commit()
     return ImportAnalysis(import_id=import_id, status="running"), run_id
@@ -121,7 +116,7 @@ def run_import_analysis(
         def renew_run() -> None:
             renewed = db.scalar(
                 owned_run.where(ReviewImport.analysis_lease_until > func.clock_timestamp())
-                .values(analysis_lease_until=func.clock_timestamp() + RUN_LEASE)
+                .values(analysis_lease_until=func.clock_timestamp() + ANALYSIS_RUN_LEASE)
                 .returning(ReviewImport.id)
             )
             if renewed is None:

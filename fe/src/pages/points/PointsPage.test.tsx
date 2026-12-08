@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 
 import { API_URL } from '../../api/client'
+import { demoImportPoint } from '../../mocks/csvImport'
 import { server } from '../../mocks/node'
 import { pointHandlers } from '../../mocks/points'
 import { renderApp } from '../../test/render'
@@ -28,6 +29,32 @@ describe('REO-33 · точки', () => {
     HTMLDialogElement.prototype.close ??= function () { this.open = false }
   })
   beforeEach(() => { server.use(...pointHandlers()) })
+
+  it('открывает подключение площадки для новой точки вне первой страницы', async () => {
+    const newPoint = { ...demoImportPoint, id: 'new-point', name: 'Южная', address: 'Москва, 2' }
+    const sourcePointIds: (string | null)[] = []
+    server.use(
+      http.get(pointsUrl, () => HttpResponse.json({ items: [demoImportPoint], total: 2, limit: 1, offset: 0 })),
+      http.post(pointsUrl, () => HttpResponse.json(newPoint, { status: 201 })),
+      http.get(`${pointsUrl}/${newPoint.id}`, () => HttpResponse.json(newPoint)),
+      http.get(`${API_URL}/sources`, ({ request }) => {
+        sourcePointIds.push(new URL(request.url).searchParams.get('point_id'))
+        return HttpResponse.json({ items: [], total: 0, limit: 50, offset: 0 })
+      }),
+    )
+    const user = userEvent.setup()
+    renderApp('/points')
+    await user.click(await screen.findByRole('button', { name: 'Добавить точку' }))
+    const dialog = screen.getByRole('dialog', { name: 'Новая точка' })
+    await enterPoint(user, dialog, newPoint.name, newPoint.address)
+    await user.click(within(dialog).getByRole('button', { name: 'Сохранить' }))
+    await user.click(await screen.findByRole('link', { name: 'Подключить источник' }))
+
+    expect(await screen.findByRole('button', { name: 'Подключить и собрать' })).toBeVisible()
+    expect(screen.getByRole('combobox', { name: 'Точка' })).toHaveValue(newPoint.id)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    expect(sourcePointIds).toEqual([newPoint.id])
+  })
 
   it('создаёт, редактирует и удаляет точку, загружая сохранённые данные заново', async () => {
     const user = userEvent.setup()

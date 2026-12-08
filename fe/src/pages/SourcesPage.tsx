@@ -9,19 +9,23 @@ import { PageHeader } from '../components/PageHeader'
 import { saveLastImportReport, useLastImportReport } from '../state/lastImportReport'
 import { CsvImportDialog } from './sources/CsvImportDialog'
 import { CsvImportReport } from './sources/CsvImportReport'
+import { PlatformSources } from './sources/PlatformSources'
+import { sourcesKey } from '../api/sources'
 
 /** M2. Источники — docs/screens.md */
 export function SourcesPage() {
   const queryClient = useQueryClient()
   const [searchParams, setSearchParams] = useSearchParams()
   const linkedPointId = searchParams.get('point_id') || undefined
+  const platformPointId = searchParams.get('source') === 'yandex_maps' ? linkedPointId : undefined
+  const csvPointId = platformPointId ? undefined : linkedPointId
   const [importOpen, setImportOpen] = useState(false)
   const { data: report } = useLastImportReport()
   const [restored, setRestored] = useState(() => Boolean(report))
 
   function closeImport() {
     setImportOpen(false)
-    if (linkedPointId) {
+    if (csvPointId) {
       const nextSearchParams = new URLSearchParams(searchParams)
       nextSearchParams.delete('point_id')
       setSearchParams(nextSearchParams, { replace: true })
@@ -40,16 +44,17 @@ export function SourcesPage() {
           </button>
         }
       />
-      {report
-        ? <CsvImportReport key={report.result.import_id} report={report} restored={restored} />
-        : <EmptyState icon={Plug} title="Импорт отзывов" text="Загрузите отзывы из CSV для одной из ваших точек." />}
-      {(importOpen || linkedPointId) && (
+      {report && <CsvImportReport key={report.result.import_id} report={report} restored={restored} />}
+      <PlatformSources key={platformPointId} initialPointId={platformPointId} />
+      {!report && <EmptyState icon={Plug} title="Импорт отзывов" text="Загрузите отзывы из CSV для одной из ваших точек." />}
+      {(importOpen || csvPointId) && (
         <CsvImportDialog
-          key={linkedPointId}
-          initialPointId={linkedPointId}
+          key={csvPointId}
+          initialPointId={csvPointId}
           onClose={closeImport}
           onImported={(nextReport) => {
             saveLastImportReport(queryClient, nextReport)
+            void queryClient.invalidateQueries({ queryKey: [...sourcesKey, nextReport.result.point_id] })
             setRestored(false)
             closeImport()
           }}

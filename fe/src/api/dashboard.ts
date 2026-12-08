@@ -90,15 +90,46 @@ export function useDashboardSources(enabled: boolean) {
   })
 }
 
-interface ReviewPreview { id: string; text: string | null; rating: number | null; date: string; point: { name: string } }
+export const sentiments = {
+  positive: 'Позитивная',
+  neutral: 'Нейтральная',
+  negative: 'Негативная',
+}
+export type Sentiment = keyof typeof sentiments
+const analysisStatuses = {
+  pending: 'Ожидает анализа',
+  done: 'Нет тональности',
+  skipped: 'Анализ пропущен',
+  error: 'Ошибка анализа',
+}
+type Review = {
+  id: string
+  text: string | null
+  rating: number | null
+  date: string
+  point: { name: string }
+  source: { name: string }
+  sentiment: Sentiment | null
+  analysis_status: keyof typeof analysisStatuses
+  url: string | null
+}
+
+export function reviewSentiment(review: Review) {
+  return review.sentiment === null ? analysisStatuses[review.analysis_status] : sentiments[review.sentiment]
+}
+
+export const reviewsPageSize = 10
 
 export function useSelectedReviews(params: string) {
   return useQuery({
     queryKey: [...dashboardKey, 'reviews', params], retry: false,
     queryFn: async ({ signal }) => {
-      const page = await apiGet('/reviews?' + params + '&limit=10', { signal }) as { items: ReviewPreview[]; total: number } | null
+      const page = await apiGet('/reviews?' + params + '&limit=' + reviewsPageSize, { signal }) as { items: Review[]; total: number } | null
       if (!page || !isCount(page.total) || !Array.isArray(page.items) || !page.items.every(r => r && typeof r.id === 'string' &&
-        typeof r.date === 'string' && typeof r.point?.name === 'string' && (r.text === null || typeof r.text === 'string') && nullableNumber(r.rating))) throw invalidResponse()
+        typeof r.date === 'string' && typeof r.point?.name === 'string' && typeof r.source?.name === 'string' &&
+        (r.text === null || typeof r.text === 'string') && nullableNumber(r.rating) &&
+        (r.sentiment === null || Object.hasOwn(sentiments, r.sentiment)) &&
+        Object.hasOwn(analysisStatuses, r.analysis_status) && (r.url === null || typeof r.url === 'string'))) throw invalidResponse()
       return page
     },
   })

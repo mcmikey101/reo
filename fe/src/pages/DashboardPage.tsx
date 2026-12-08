@@ -1,32 +1,14 @@
-import { ArrowLeft, ArrowRight, LayoutDashboard } from 'lucide-react'
+import { ArrowRight, LayoutDashboard } from 'lucide-react'
 import { useEffect } from 'react'
 import { Link, useSearchParams } from 'react-router'
 
-import { readSelection, selectionParams, useDashboard, useDashboardSources, useSelectedReviews } from '../api/dashboard'
+import { readSelection, selectionParams, useDashboard, useDashboardSources } from '../api/dashboard'
 import { buttonClass } from '../components/button'
 import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
-import { paths } from '../paths'
 import { DashboardFilters } from './dashboard/DashboardFilters'
 import { DashboardMetrics } from './dashboard/DashboardMetrics'
-
-function SelectedReviews({ params }: { params: string }) {
-  const reviews = useSelectedReviews(params)
-  return <>
-    <PageHeader title="Отзывы" actions={<Link className={buttonClass()} to={paths.dashboard + '?' + params}><ArrowLeft aria-hidden className="size-4" />К дашборду</Link>} />
-    {reviews.isPending && <output>Загружаем отзывы…</output>}
-    {reviews.error && <div role="alert">{reviews.error.message} <button className={buttonClass()} onClick={() => void reviews.refetch()}>Повторить</button></div>}
-    {reviews.data && <section className="rounded-sheet border border-line bg-surface p-5">
-      <h2 className="text-widget">Последние отзывы выборки</h2>
-      <p className="my-2 text-small text-ink-2">Показано {reviews.data.items.length} из {reviews.data.total}</p>
-      <ul>{reviews.data.items.map(r => <li key={r.id} className="space-y-1 border-t border-line py-3">
-        <p className="font-semibold">{r.point.name}</p>
-        <p className="text-small text-ink-2">{r.date} · {r.rating === null ? 'Без оценки' : r.rating + ' из 5'}</p>
-        <p>{r.text || 'Без текста'}</p>
-      </li>)}</ul>
-    </section>}
-  </>
-}
+import { SelectedReviews } from './dashboard/SelectedReviews'
 
 export function DashboardPage() {
   const [search, setSearch] = useSearchParams()
@@ -49,7 +31,7 @@ export function DashboardPage() {
 
   const waitingForSources = checkSources && sources.isPending
   const dashboard = useDashboard(params, valid && !showReviews && !waitingForSources)
-  if (showReviews) return <SelectedReviews params={params} />
+  if (showReviews) return <SelectedReviews selection={params} search={search} />
 
   return <>
     <PageHeader title="Дашборд" description="Показатели по выбранным точкам, источникам и периоду"

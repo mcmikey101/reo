@@ -31,6 +31,8 @@ export function DashboardPage() {
 
   const waitingForSources = checkSources && sources.isPending
   const dashboard = useDashboard(params, valid && !showReviews && !waitingForSources)
+  const forecast = dashboard.data?.forecast
+  const hasModelSeries = forecast?.trend.available || forecast?.seasonality.available || forecast?.prediction.available
 
   return <>
     <div className={showReviews ? 'flex min-w-0 flex-col gap-4 2xl:pr-120' : 'flex min-w-0 flex-col gap-4'}>
@@ -46,7 +48,7 @@ export function DashboardPage() {
         dashboard.isError ? <div role="alert" className="rounded-sheet border border-line bg-surface p-5">
           <p className="mb-3">Не удалось загрузить дашборд. {dashboard.error.message}</p>
           <button className={buttonClass()} onClick={() => void dashboard.refetch()}>Повторить</button>
-        </div> : dashboard.data.kpis.reviews_count === 0 ?
+        </div> : dashboard.data.kpis.reviews_count === 0 && !hasModelSeries ?
           <EmptyState icon={LayoutDashboard} title="Данных для анализа пока нет" text="В этой выборке нет отзывов. Измените точки, источники или период." /> :
           <DashboardMetrics data={dashboard.data} />}
     </div>

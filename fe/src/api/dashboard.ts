@@ -42,6 +42,20 @@ export interface Dashboard {
   }
   sentiment_counts: { positive: number; neutral: number; negative: number }
   weekly: { week_start: string; processed_reviews_count: number; score_sum: number }[]
+  forecast?: DashboardForecast
+}
+
+interface ForecastComponent {
+  available: boolean
+  reason: string | null
+}
+
+export interface DashboardForecast {
+  reason: string | null
+  history: { period: string; trend: number | null; seasonal: number | null }[]
+  trend: ForecastComponent & { direction: 'up' | 'down' | 'flat' | null; change_per_period: number | null }
+  seasonality: ForecastComponent & { period: number | null }
+  prediction: ForecastComponent & { points: { period: string; index: number; lo: number; hi: number }[] }
 }
 
 function invalidResponse() {
@@ -50,6 +64,23 @@ function invalidResponse() {
 
 const isCount = (n: unknown) => typeof n === 'number' && Number.isSafeInteger(n) && n >= 0
 const nullableNumber = (n: unknown) => n === null || Number.isFinite(n)
+const isPeriod = (period: unknown) => typeof period === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(period)
+const isReason = (reason: unknown) => reason === null || typeof reason === 'string'
+const isIndex = (n: unknown) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100
+
+function parseForecast(value: unknown): DashboardForecast | undefined {
+  const data = value as Partial<DashboardForecast> | undefined
+  if (!data || !data.trend || !data.seasonality || !data.prediction || !isReason(data.reason)) return
+  const { trend, seasonality, prediction, history } = data
+  if (![trend, seasonality, prediction].every(c => typeof c.available === 'boolean' && isReason(c.reason)) ||
+      ![null, 'up', 'down', 'flat'].includes(trend.direction) || !nullableNumber(trend.change_per_period) ||
+      !(seasonality.period === null || (isCount(seasonality.period) && seasonality.period > 0)) ||
+      !Array.isArray(history) || !history.every(p => p && isPeriod(p.period) && nullableNumber(p.trend) && nullableNumber(p.seasonal)) ||
+      !Array.isArray(prediction.points) || !prediction.points.every(p => p && isPeriod(p.period) &&
+        isIndex(p.index) && isIndex(p.lo) && isIndex(p.hi) && p.lo <= p.index && p.index <= p.hi)) return
+  return { reason: data.reason, trend, seasonality, prediction, history }
+}
+
 export const dashboardKey = ['dashboard'] as const
 
 export function useDashboard(params: string, enabled: boolean) {
@@ -65,7 +96,7 @@ export function useDashboard(params: string, enabled: boolean) {
         ![k.satisfaction_index, k.average_rating, k.positive_share_pct, k.negative_share_pct].every(nullableNumber) ||
         !Array.isArray(data.weekly) || !data.weekly.every(w => w && typeof w.week_start === 'string' &&
           isCount(w.processed_reviews_count) && Number.isFinite(w.score_sum))) throw invalidResponse()
-      return data
+      return { ...data, forecast: parseForecast(data.forecast) }
     },
   })
 }

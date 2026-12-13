@@ -1,7 +1,7 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { API_URL } from '../../api/client'
 import { readSelection, type Dashboard } from '../../api/dashboard'
@@ -28,8 +28,14 @@ describe('Дашборд по общей выборке', () => {
     HTMLDialogElement.prototype.close ??= function () { this.open = false }
   })
 
-  it('показывает факт, тренд, сезонность и границы прогноза по данным API', async () => {
+  it('показывает факт, тренд, сезонность и границы прогноза по данным API', async ({ onTestFinished }) => {
     const user = userEvent.setup()
+    const scrollWidth = vi.spyOn(Element.prototype, 'scrollWidth', 'get').mockReturnValue(324)
+    const clientWidth = vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(270)
+    onTestFinished(() => {
+      scrollWidth.mockRestore()
+      clientWidth.mockRestore()
+    })
     server.use(http.get(API_URL + '/dashboard', ({ request }) => {
       const data = result(new URL(request.url).searchParams)
       data.forecast = {
@@ -51,6 +57,8 @@ describe('Дашборд по общей выборке', () => {
     }))
     renderApp('/dashboard?' + interval)
     const chart = within(await screen.findByRole('region', { name: 'Недельная динамика' }))
+    const plotScrollLeft = () => chart.getByRole('figure').querySelector('.overflow-x-auto')?.scrollLeft
+    expect(plotScrollLeft()).toBe(54)
     expect(chart.getByText('Факт')).toBeVisible()
     expect(chart.getByText('Интервал 80%')).toBeVisible()
     expect(chart.getByText('Рост · +1 п. в неделю')).toBeVisible()
@@ -61,6 +69,8 @@ describe('Дашборд по общей выборке', () => {
     expect(chart.getByRole('row', { name: '2026-11-23 1 0 52 -3 — —' })).toBeVisible()
     expect(chart.getByRole('row', { name: '2026-11-30 0 — 53 2 — —' })).toBeVisible()
     expect(chart.getByRole('row', { name: '2026-12-14 — — — — 56 49–63' })).toBeVisible()
+    await user.click(chart.getByRole('button', { name: 'Показать график' }))
+    expect(plotScrollLeft()).toBe(54)
   })
 
   it.each(['history_too_short', 'ml_unavailable'])('сохраняет факт при недоступной модели (%s)', async reason => {

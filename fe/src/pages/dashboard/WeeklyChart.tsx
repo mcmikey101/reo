@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
 import { Link } from 'react-router'
 
 import type { Dashboard, DashboardForecast } from '../../api/dashboard'
@@ -58,6 +58,9 @@ export function WeeklyChart({ weekly, forecast, reviewLink }: ChartProps) {
   const showPlot = facts.some(point => point.index !== null) || showTrend || showPrediction || showSeasonal
   const seasonalScale = facts.reduce((max, point) => Math.max(max, Math.abs(point.seasonal ?? 0)), 1)
   const grid = { gridTemplateColumns: 'repeat(' + dates.length + ', minmax(0, 1fr))' }
+  const initializePlotScroll = useCallback((plot: HTMLDivElement | null) => {
+    if (plot && showPrediction) plot.scrollLeft = plot.scrollWidth - plot.clientWidth
+  }, [showPrediction])
 
   function weekLink(date: string) {
     const end = new Date(date + 'T00:00:00Z')
@@ -113,7 +116,7 @@ export function WeeklyChart({ weekly, forecast, reviewLink }: ChartProps) {
         <div aria-hidden className="relative mt-1 h-48 w-6 shrink-0 text-right text-axis text-ink-3">
           {[100, 75, 50, 25, 0].map(value => <span key={value} className="absolute right-0 -translate-y-1/2" style={{ top: (100 - value) + '%' }}>{value}</span>)}
         </div>
-        <div className="min-w-0 flex-1 overflow-x-auto pt-1 pb-2">
+        <div ref={initializePlotScroll} className="min-w-0 flex-1 overflow-x-auto pt-1 pb-2">
           <div style={{ minWidth: dates.length * 54 }}>
             <div className="relative h-48">
               <div aria-hidden className="absolute inset-0 flex flex-col justify-between">
@@ -154,7 +157,7 @@ export function WeeklyChart({ weekly, forecast, reviewLink }: ChartProps) {
               {dates.map((date, i) => <span key={date} className={i >= facts.length ? 'font-semibold text-chart-1' : undefined}>{shortDate(date)}</span>)}
             </div>
             {showSeasonal && <div className="mt-4 border-t border-line pt-3">
-              <p className="mb-2 text-small text-ink-2">Сезонное отклонение · пункты индекса</p>
+              <p className="sticky left-0 mb-2 w-fit text-small text-ink-2">Сезонное отклонение · пункты индекса</p>
               <div className="relative grid h-14" style={grid} aria-label="Сезонные отклонения относительно нуля">
                 <div aria-hidden className="absolute inset-x-0 top-1/2 border-t border-chart-axis" />
                 {facts.map(p => <div key={p.date} className="relative" title={p.date + ' · ' + (p.seasonal === null ? '—' : signed.format(p.seasonal))}>

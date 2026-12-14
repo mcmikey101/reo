@@ -28,6 +28,7 @@ logger = logging.getLogger("reo_ml")
 MAX_BATCH = 256
 MAX_TEXT_CHARS = 10_000
 RATING_MIN, RATING_MAX = 1, 5
+NEUTRAL_THRESHOLD = 0.70
 
 Label = Literal["negative", "neutral", "positive"]
 
@@ -151,12 +152,11 @@ def has_text(review: ReviewIn) -> bool:
 def build_result(
     review_id: str, method: Literal["model", "rating"], probs: Probs
 ) -> SentimentResult:
-    scores: dict[Label, float] = {
-        "positive": probs.pos,
-        "neutral": probs.neu,
-        "negative": probs.neg,
-    }
-    label = max(scores, key=scores.__getitem__)
+    label: Label
+    if probs.neu >= NEUTRAL_THRESHOLD:
+        label = "neutral"
+    else:
+        label = "negative" if probs.neg > probs.pos else "positive"
     return SentimentResult(
         id=review_id,
         status="ok",

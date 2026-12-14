@@ -132,7 +132,7 @@ ML-сервис не имеет доступа к БД: бэкенд перед�
   "model_version": "r1char9/rubert-base-cased-russian-sentiment@364be199",
   "results": [
     {"id": "r1", "status": "ok", "reason": null, "method": "model",
-     "label": "neutral", "probs": {"pos": 0.30, "neu": 0.45, "neg": 0.25}, "score": 0.05},
+     "label": "negative", "probs": {"pos": 0.10, "neu": 0.60, "neg": 0.30}, "score": -0.20},
     {"id": "r2", "status": "ok", "reason": null, "method": "rating",
      "label": "positive", "probs": {"pos": 1.0, "neu": 0.0, "neg": 0.0}, "score": 1.0},
     {"id": "r3", "status": "skipped", "reason": "no_text_no_rating", "method": null,
@@ -146,7 +146,7 @@ ML-сервис не имеет доступа к БД: бэкенд перед�
 Правила применяются к каждому отзыву по порядку, срабатывает первое подходящее:
 
 1. Оценка не `null` и вне 1–5 → `status: skipped`, `reason: invalid_rating`. Строки CSV с рейтингом вне диапазона бэкенд отсеивает ещё при импорте ([data-rules.md](data-rules.md#импорт-csv)), поэтому это правило — страховка для данных с площадок и от ошибок в коде.
-2. Есть текст, в котором есть что-то кроме пробелов → тональность по тексту (`method: model`). Оценка в MVP на результат не влияет. **[к обсуждению]** Смешивать ли текст и звёзды.
+2. Есть текст, в котором есть что-то кроме пробелов → тональность по тексту (`method: model`). При `probs.neu ≥ 0.70` выбираем `neutral`. Ниже порога выбираем `negative`, если `probs.neg > probs.pos`, иначе — `positive`. Порог влияет только на `label`. Вероятности и формула `score` остаются прежними. Оценка в MVP на результат не влияет. **[к обсуждению]** Смешивать ли текст и звёзды.
 3. Текста нет (`null`, пустая строка или одни пробелы), но есть оценка → тональность по звёздам (`method: rating`): `rating ≤ 2` → `negative`, `2 < rating < 4` → `neutral`, `rating ≥ 4` → `positive`. Для целых оценок это 1–2, 3 и 4–5. Вероятности 1/0/0, score −1, 0 или 1.
 4. Нет ни текста, ни оценки → `status: skipped`, `reason: no_text_no_rating`.
 

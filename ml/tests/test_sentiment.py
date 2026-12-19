@@ -3,7 +3,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from api.main import MAX_BATCH, MAX_TEXT_CHARS, ReviewIn
+from api.main import MAX_BATCH, MAX_TEXT_CHARS, Probs, ReviewIn, build_result
 
 
 def post(client: TestClient, reviews: list[dict]) -> dict:
@@ -50,6 +50,26 @@ def test_contract_example(client: TestClient) -> None:
         "probs": None,
         "score": None,
     }
+
+
+@pytest.mark.parametrize(
+    ("neg", "neu", "pos", "expected"),
+    [
+        (0.30, 0.60, 0.10, "negative"),
+        (0.10, 0.60, 0.30, "positive"),
+        (0.20, 0.6999, 0.1001, "negative"),
+        (0.20, 0.70, 0.10, "neutral"),
+        (0.05, 0.80, 0.15, "neutral"),
+        (0.20, 0.60, 0.20, "positive"),
+    ],
+)
+def test_neutral_threshold(neg: float, neu: float, pos: float, expected: str) -> None:
+    probs = Probs(neg=neg, neu=neu, pos=pos)
+    result = build_result("a", "model", probs)
+
+    assert result.label == expected
+    assert result.probs.model_dump() == {"neg": neg, "neu": neu, "pos": pos}
+    assert result.score == pytest.approx(pos - neg)
 
 
 @pytest.mark.parametrize(

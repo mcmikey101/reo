@@ -27,6 +27,8 @@ SUMMARY_REVIEW_LIMIT = 1_000
 SUMMARY_TEXT_LIMIT = 10_000
 SUMMARY_TIMEOUT = httpx.Timeout(120, connect=5)
 
+PROBLEMS_TIMEOUT = httpx.Timeout(120, connect=5)
+
 
 @dataclass(frozen=True)
 class SentimentReview:
@@ -149,6 +151,80 @@ def get_summary(base_url: str, reviews: list[SummaryReview]) -> MlSummary:
             if quote.text not in texts.get(str(quote.review_id), ""):
                 raise InvalidSummaryResponseError()
     return summary
+
+
+class ProblemsReview(TypedDict):
+    id: str
+    text: str
+
+
+class MlProblemGroup(BaseModel):
+    name: str = Field(pattern=r"\S", max_length=100)
+    review_ids: list[str] = Field(min_length=2)
+
+
+class MlProblems(BaseModel):
+    model_version: str = Field(pattern=r"\S")
+    embedding_version: str = Field(pattern=r"\S")
+    status: Literal["ok", "insufficient_data"]
+    reason: Literal["too_few_reviews", "no_similar_reviews"] | None
+    groups: list[MlProblemGroup]
+    ungrouped_review_ids: list[str]
+
+
+class ProblemsUnavailableError(AppError):
+    status_code = 503
+    code = "ml_unavailable"
+    message = "Сервис группировки жалоб временно недоступен. Повторите позже"
+
+
+class ProblemsTimeoutError(AppError):
+    status_code = 504
+    code = "ml_timeout"
+    message = "Сервис группировки жалоб не успел ответить. Повторите позже"
+
+
+class InvalidProblemsResponseError(AppError):
+    status_code = 502
+    code = "ml_invalid_response"
+    message = "Не удалось получить группы жалоб. Повторите позже"
+
+
+def get_problems(base_url: str, reviews: list[ProblemsReview]) -> MlProblems:
+    try:
+        with httpx.Client(base_url=base_url, timeout=PROBLEMS_TIMEOUT, trust_env=False) as client:
+            response = client.post("/v1/problems", json={"reviews": reviews})
+    except httpx.TimeoutException as exc:
+        raise ProblemsTimeoutError() from exc
+    except (httpx.RequestError, httpx.InvalidURL) as exc:
+        raise ProblemsUnavailableError() from exc
+
+    if response.status_code == 503:
+        raise ProblemsUnavailableError()
+    if response.status_code == 504:
+        raise ProblemsTimeoutError()
+    if response.status_code != 200:
+        raise InvalidProblemsResponseError()
+    try:
+        result = MlProblems.model_validate_json(response.content, strict=True)
+    except ValidationError as exc:
+        raise InvalidProblemsResponseError() from exc
+
+    expected_ids = {review["id"] for review in reviews}
+    result_ids = result.ungrouped_review_ids + [
+        review_id for group in result.groups for review_id in group.review_ids
+    ]
+    if set(result_ids) != expected_ids or len(result_ids) != len(expected_ids):
+        raise InvalidProblemsResponseError()
+
+    if result.groups:
+        expected_state = ("ok", None)
+    else:
+        reason = "too_few_reviews" if len(reviews) < 2 else "no_similar_reviews"
+        expected_state = ("insufficient_data", reason)
+    if (result.status, result.reason) != expected_state:
+        raise InvalidProblemsResponseError()
+    return result
 
 
 def get_forecast(base_url: str, request: ForecastRequest) -> MlForecast:

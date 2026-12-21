@@ -6,9 +6,9 @@ import sys
 from uuid import UUID
 
 from app.db import get_sessionmaker
-from app.deps import get_current_user
 from app.errors import NotFoundError
 from app.scope import OrgScope
+from app.seed import DEMO_ORG_ID
 from app.services.import_analysis import run_import_analysis, start_import_analysis
 from app.services.sentiment import get_import_sentiment_summary
 
@@ -16,12 +16,12 @@ from app.services.sentiment import get_import_sentiment_summary
 def main() -> int:
     parser = argparse.ArgumentParser(description="Проанализировать отзывы CSV-импорта")
     parser.add_argument("import_id", type=UUID, help="UUID из ответа POST /imports/csv")
+    parser.add_argument("--organization-id", type=UUID, default=DEMO_ORG_ID)
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
 
     with get_sessionmaker()() as db:
-        # Используем того же пользователя, что и API. Сейчас это пользователь из seed.
-        scope = OrgScope(db, get_current_user(db).organization_id)
+        scope = OrgScope(db, args.organization_id)
         try:
             analysis, run_id = start_import_analysis(scope, args.import_id)
         except NotFoundError as exc:

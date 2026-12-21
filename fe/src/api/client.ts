@@ -1,6 +1,12 @@
 // HTTP-клиент API бэкенда. Общие правила API — docs/api-contract.md, раздел 1.
 
 const DEFAULT_API_URL = 'http://localhost:8000'
+let sessionVersion = 0
+
+export function invalidateRequests() {
+  sessionVersion++
+}
+
 const DEFAULT_TIMEOUT_MS = 10_000
 
 /** Адрес API без «/» в конце: VITE_API_URL или http://localhost:8000 */
@@ -59,6 +65,7 @@ interface ApiRequestOptions extends RequestOptions {
 }
 
 export async function apiRequest(path: string, options: ApiRequestOptions): Promise<unknown> {
+  const version = sessionVersion
   const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   const headers = new Headers({ Accept: 'application/json' })
   const { body } = options
@@ -66,6 +73,7 @@ export async function apiRequest(path: string, options: ApiRequestOptions): Prom
   let response: Response
   try {
     response = await fetch(API_URL + path, {
+      credentials: 'include',
       method: options.method,
       headers,
       body: body instanceof FormData ? body : JSON.stringify(body),
@@ -76,8 +84,15 @@ export async function apiRequest(path: string, options: ApiRequestOptions): Prom
     throw new ApiError('API недоступен', { kind: 'network', cause })
   }
 
-  if (!response.ok) throw await toHttpError(response)
-  if (options.method === 'DELETE' && response.status === 204) return
+  if (version !== sessionVersion) throw new DOMException('Сессия изменилась', 'AbortError')
+  if (!response.ok) {
+    const error = await toHttpError(response)
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('reo:unauthorized'))
+    }
+    throw error
+  }
+  if (response.status === 204) return
 
   try {
     return await response.json()

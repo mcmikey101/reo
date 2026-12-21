@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     database_url: str | None = None
     # Адрес ML-сервиса
     ml_url: str = "http://ml:8001"
+    cookie_secure: bool = False
     # Разрешённые источники запросов (фронтенд)
     cors_origins: list[str] = ["http://localhost:5173"]
     # Таймаут проверок /health, секунды

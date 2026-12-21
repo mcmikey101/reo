@@ -74,6 +74,7 @@ def db(engine: Engine) -> Iterator[Session]:
 @pytest.fixture
 def app(env, db: Session):
     app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: User(organization_id=DEMO_ORG_ID)
     app.dependency_overrides[get_db] = lambda: db
     return app
 

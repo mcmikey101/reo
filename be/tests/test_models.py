@@ -12,6 +12,7 @@ def test_tables_exist() -> None:
     assert set(TABLES) == {
         "organizations",
         "users",
+        "auth_sessions",
         "points",
         "sources",
         "review_imports",

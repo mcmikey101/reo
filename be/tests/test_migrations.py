@@ -115,3 +115,26 @@ def test_csv_migration_roundtrip_preserves_existing_points(engine, alembic_confi
         command.upgrade(alembic_config, "head")
         with engine.begin() as connection:
             connection.execute(text("DELETE FROM organizations WHERE id = :id"), {"id": org_id})
+
+
+def test_auth_upgrade_preserves_users(engine, alembic_config):
+    command.downgrade(alembic_config, "abdc149f5bc6")
+    with engine.begin() as conn:
+        org = conn.scalar(text("INSERT INTO organizations (name) VALUES ('Кафе') RETURNING id"))
+        user = conn.scalar(
+            text(
+                "INSERT INTO users (organization_id, name, email) "
+                "VALUES (:org, 'Анна', 'anna@example.org') RETURNING id"
+            ),
+            {"org": org},
+        )
+    try:
+        command.upgrade(alembic_config, "head")
+        with engine.connect() as conn:
+            row = conn.execute(
+                text("SELECT organization_id, password_hash FROM users WHERE id=:id"), {"id": user}
+            ).one()
+            assert tuple(row) == (org, None)
+    finally:
+        with engine.begin() as conn:
+            conn.execute(text("DELETE FROM organizations WHERE id=:id"), {"id": org})

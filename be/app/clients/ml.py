@@ -2,14 +2,16 @@
 
 from dataclasses import dataclass
 from time import sleep
-from typing import Annotated, Literal
+from typing import Annotated, Literal, TypedDict
 from uuid import UUID
 
 import httpx
 from pydantic import BaseModel, Field, ValidationError
 
+from app.errors import AppError
 from app.schemas.forecast import ForecastRequest, MlForecast
 from app.schemas.health import MlStatus
+from app.schemas.summary import SummaryResult
 
 FORECAST_TIMEOUT = httpx.Timeout(2.0, connect=1.0)
 
@@ -20,6 +22,10 @@ SENTIMENT_TEXT_LIMIT = 10_000
 SENTIMENT_TIMEOUT = httpx.Timeout(60, connect=5)
 SENTIMENT_SINGLE_TIMEOUT = httpx.Timeout(60, connect=5, read=120)
 RETRY_DELAYS = (1, 4, 16)
+
+SUMMARY_REVIEW_LIMIT = 1_000
+SUMMARY_TEXT_LIMIT = 10_000
+SUMMARY_TIMEOUT = httpx.Timeout(120, connect=5)
 
 
 @dataclass(frozen=True)
@@ -73,6 +79,76 @@ class SentimentError(Exception):
 
 class ForecastError(Exception):
     """ML не вернул прогноз, соответствующий запросу и контракту."""
+
+
+class SummaryReview(TypedDict):
+    id: str
+    text: str
+    label: str | None
+
+
+class MlSummary(SummaryResult):
+    status: Literal["ok"]
+    reason: None
+    model_version: str = Field(pattern=r"\S")
+
+
+class SummaryUnavailableError(AppError):
+    status_code = 503
+    code = "ml_unavailable"
+    message = "Сервис суммаризации временно недоступен. Повторите позже"
+
+
+class SummaryTimeoutError(AppError):
+    status_code = 504
+    code = "ml_timeout"
+    message = "Сервис суммаризации не успел ответить. Повторите позже"
+
+
+class InvalidSummaryResponseError(AppError):
+    status_code = 502
+    code = "ml_invalid_response"
+    message = "Не удалось получить сводку от сервиса суммаризации. Повторите позже"
+
+
+def get_summary(base_url: str, reviews: list[SummaryReview]) -> MlSummary:
+    try:
+        with httpx.Client(base_url=base_url, timeout=SUMMARY_TIMEOUT, trust_env=False) as client:
+            response = client.post("/v1/summary", json={"reviews": reviews})
+    except httpx.TimeoutException as exc:
+        raise SummaryTimeoutError() from exc
+    except (httpx.RequestError, httpx.InvalidURL) as exc:
+        raise SummaryUnavailableError() from exc
+
+    if response.status_code == 503:
+        raise SummaryUnavailableError()
+    if response.status_code == 504:
+        raise SummaryTimeoutError()
+    if response.status_code != 200:
+        raise InvalidSummaryResponseError()
+    try:
+        summary = MlSummary.model_validate_json(response.content, strict=True)
+    except ValidationError as exc:
+        raise InvalidSummaryResponseError() from exc
+
+    if (
+        summary.text_count != len(reviews)
+        or summary.excluded_count != 0
+        or summary.small_sample != (len(reviews) < 5)
+    ):
+        raise InvalidSummaryResponseError()
+
+    texts = {review["id"]: review["text"] for review in reviews}
+    for point in summary.praise + summary.complaints:
+        quote_ids = {quote.review_id for quote in point.quotes}
+        if len(quote_ids) != len(point.quotes) or not (
+            len(quote_ids) <= point.review_count <= len(texts)
+        ):
+            raise InvalidSummaryResponseError()
+        for quote in point.quotes:
+            if quote.text not in texts.get(str(quote.review_id), ""):
+                raise InvalidSummaryResponseError()
+    return summary
 
 
 def get_forecast(base_url: str, request: ForecastRequest) -> MlForecast:

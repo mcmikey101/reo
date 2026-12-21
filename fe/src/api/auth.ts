@@ -19,10 +19,16 @@ export async function submitAccount(register: boolean, body: Record<string, stri
   return await apiRequest(register ? '/auth/register' : '/auth/login', { method: 'POST', body }) as Account
 }
 
-export function clearSession(client: QueryClient, notify = true) {
+export function clearAccountData(client: QueryClient) {
   invalidateRequests()
-  client.clear()
+  client.removeQueries({ predicate: query => query.queryKey[0] !== sessionKey[0] })
+  client.getMutationCache().clear()
   saveLastImportReport(client, null)
+}
+
+export function clearSession(client: QueryClient, notify = true) {
+  clearAccountData(client)
+  client.removeQueries({ queryKey: sessionKey })
   if (!notify) return
   // Cookie общая для вкладок. Другим вкладкам нужно перечитать сессию.
   try { localStorage.setItem('reo.session-change', String(Date.now())) } catch { /* Хранилище отключено */ }

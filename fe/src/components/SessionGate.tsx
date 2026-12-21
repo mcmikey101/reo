@@ -2,7 +2,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect } from 'react'
 import { useNavigate } from 'react-router'
 
-import { clearSession, currentAccount, sessionKey } from '../api/auth'
+import { clearAccountData, clearSession, currentAccount, sessionKey, type Account } from '../api/auth'
 import { ApiError } from '../api/client'
 import { paths } from '../paths'
 import { buttonClass } from './button'
@@ -13,7 +13,13 @@ export function SessionGate() {
   const navigate = useNavigate()
   const session = useQuery({
     queryKey: sessionKey,
-    queryFn: ({ signal }) => currentAccount(signal),
+    queryFn: async ({ signal }) => {
+      const account = await currentAccount(signal)
+      const previous = client.getQueryData<Account>(sessionKey)
+      // Очистить данные до появления нового аккаунта в кеше сессии.
+      if (previous && previous.id !== account.id) clearAccountData(client)
+      return account
+    },
     retry: false,
     refetchOnWindowFocus: 'always',
   })
@@ -46,5 +52,5 @@ export function SessionGate() {
       <button className={buttonClass()} onClick={() => void session.refetch()}>Повторить</button>
     </main>
   )
-  return <AppLayout />
+  return <AppLayout key={session.data.id} />
 }

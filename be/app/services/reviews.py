@@ -26,8 +26,12 @@ def _review_out(
     )
 
 
-def list_reviews(scope: OrgScope, params: ReviewListParams) -> ReviewList:
+def list_reviews(
+    scope: OrgScope, params: ReviewListParams, *, review_ids: list[UUID] | None = None
+) -> ReviewList:
     statement = select_reviews(scope, params.resolve_selection())
+    if review_ids is not None:
+        statement = statement.where(Review.id.in_(review_ids))
     if params.chart_date_from is not None and params.chart_date_to is not None:
         statement = statement.where(
             Review.date.between(params.chart_date_from, params.chart_date_to)

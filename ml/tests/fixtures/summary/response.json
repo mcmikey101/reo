@@ -1,0 +1,31 @@
+{
+  "status": "ok",
+  "reason": null,
+  "model_version": "summary-1+d0rj/rut5-base-summ@6e476641",
+  "text_count": 5,
+  "excluded_count": 1,
+  "small_sample": false,
+  "conclusion": "В выборке 5 отзывов с текстом. Похвала встречается в 2 из них, жалобы — в 2. Хвалят вкусный кофе. Заказ долго ждали.",
+  "praise": [
+    {
+      "text": "Хвалят вкусный кофе",
+      "method": "generated",
+      "review_count": 2,
+      "quotes": [
+        {"review_id": "r1", "text": "Вкусный кофе и свежая выпечка."},
+        {"review_id": "r2", "text": "Мне понравился вкусный кофе."}
+      ]
+    }
+  ],
+  "complaints": [
+    {
+      "text": "Заказ долго ждали",
+      "method": "generated",
+      "review_count": 2,
+      "quotes": [
+        {"review_id": "r3", "text": "Долго ждали заказ у стойки."},
+        {"review_id": "r4", "text": "Снова долго ждали заказ."}
+      ]
+    }
+  ]
+}

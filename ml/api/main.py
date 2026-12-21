@@ -1,6 +1,6 @@
 """reo ML-сервис: точка входа FastAPI.
 
-Контракт backend ↔ ML (docs/ml-contract.md): готовность, тональность и прогноз индекса.
+Контракт backend ↔ ML (docs/ml-contract.md): готовность, тональность, сводка и прогноз индекса.
 
 Корень импортов — папка ml/. Запуск из ml/:
     uvicorn api.main:app --host 0.0.0.0 --port 8001
@@ -21,6 +21,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.forecast import router as forecast_router
 from sentiment.model import HuggingFaceSentimentModel, Probabilities
+from summary.model import Review, Summary, summarize
 from tsa.model import MODEL_VERSION as FORECAST_VERSION
 
 logger = logging.getLogger("reo_ml")
@@ -82,6 +83,22 @@ class SentimentResult(BaseModel):
 class SentimentResponse(BaseModel):
     model_version: str
     results: list[SentimentResult]
+
+
+class SummaryReview(BaseModel):
+    id: str = Field(pattern=r"\S")
+    text: str | None = Field(max_length=MAX_TEXT_CHARS)
+    label: Label | None = None
+
+
+class SummaryRequest(BaseModel):
+    reviews: list[SummaryReview] = Field(max_length=1000)
+
+    @model_validator(mode="after")
+    def unique_ids(self) -> "SummaryRequest":
+        if len({r.id for r in self.reviews}) != len(self.reviews):
+            raise ValueError("id отзывов должны быть уникальны")
+        return self
 
 
 class HealthResponse(BaseModel):
@@ -149,19 +166,20 @@ def has_text(review: ReviewIn) -> bool:
     return bool(review.text and review.text.strip())
 
 
+def label_from_probabilities(pos: float, neu: float, neg: float) -> Label:
+    if neu >= NEUTRAL_THRESHOLD:
+        return "neutral"
+    return "negative" if neg > pos else "positive"
+
+
 def build_result(
     review_id: str, method: Literal["model", "rating"], probs: Probs
 ) -> SentimentResult:
-    label: Label
-    if probs.neu >= NEUTRAL_THRESHOLD:
-        label = "neutral"
-    else:
-        label = "negative" if probs.neg > probs.pos else "positive"
     return SentimentResult(
         id=review_id,
         status="ok",
         method=method,
-        label=label,
+        label=label_from_probabilities(probs.pos, probs.neu, probs.neg),
         probs=probs,
         score=round(probs.pos - probs.neg, 4),
     )
@@ -304,3 +322,12 @@ def health(request: Request) -> HealthResponse | JSONResponse:
 def sentiment(body: SentimentRequest, request: Request) -> SentimentResponse:
     model = get_model(request)
     return SentimentResponse(model_version=model.version, results=analyze(body.reviews, model))
+
+
+@app.post("/v1/summary")
+def summary(body: SummaryRequest, request: Request) -> Summary:
+    def classify(texts: list[str]) -> list[Label]:
+        model = get_model(request)
+        return [label_from_probabilities(p.pos, p.neu, p.neg) for p in model.predict(texts)]
+
+    return summarize([Review(r.id, r.text, r.label) for r in body.reviews], classify)

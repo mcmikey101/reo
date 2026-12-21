@@ -6,9 +6,9 @@ import sys
 from uuid import UUID
 
 from app.db import get_sessionmaker
-from app.deps import get_current_user
 from app.errors import AppError
 from app.scope import OrgScope
+from app.seed import DEMO_ORG_ID
 from app.services.sentiment import get_source_sentiment_summary
 from app.services.sources import run_source_analysis, start_source_analysis
 
@@ -16,12 +16,12 @@ from app.services.sources import run_source_analysis, start_source_analysis
 def main() -> int:
     parser = argparse.ArgumentParser(description="Проанализировать собранные отзывы источника")
     parser.add_argument("source_id", type=UUID, help="UUID из GET /sources")
+    parser.add_argument("--organization-id", type=UUID, default=DEMO_ORG_ID)
     args = parser.parse_args()
     logging.basicConfig(level=logging.WARNING, format="%(message)s")
 
     with get_sessionmaker()() as db:
-        with db.begin():
-            scope = OrgScope(db, get_current_user(db).organization_id)
+        scope = OrgScope(db, args.organization_id)
         try:
             source, run_id = start_source_analysis(scope, args.source_id)
             if run_id is None:

@@ -1,6 +1,13 @@
 // HTTP-клиент API бэкенда. Общие правила API — docs/api-contract.md, раздел 1.
 
 const DEFAULT_API_URL = 'http://localhost:8000'
+let sessionRequests = new AbortController()
+
+export function invalidateRequests() {
+  sessionRequests.abort(new DOMException('Сессия изменилась', 'AbortError'))
+  sessionRequests = new AbortController()
+}
+
 const DEFAULT_TIMEOUT_MS = 10_000
 
 /** Адрес API без «/» в конце: VITE_API_URL или http://localhost:8000 */
@@ -59,31 +66,48 @@ interface ApiRequestOptions extends RequestOptions {
 }
 
 export async function apiRequest(path: string, options: ApiRequestOptions): Promise<unknown> {
+  const sessionSignal = sessionRequests.signal
   const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
+  const signals = [sessionSignal, timeout]
+  if (options.signal) signals.push(options.signal)
   const headers = new Headers({ Accept: 'application/json' })
   const { body } = options
   if (body && !(body instanceof FormData)) headers.set('Content-Type', 'application/json')
   let response: Response
   try {
     response = await fetch(API_URL + path, {
+      credentials: 'include',
       method: options.method,
       headers,
       body: body instanceof FormData ? body : JSON.stringify(body),
-      signal: options.signal ? AbortSignal.any([options.signal, timeout]) : timeout,
+      signal: AbortSignal.any(signals),
     })
   } catch (cause) {
+    sessionSignal.throwIfAborted()
     if (timeout.aborted) throw new ApiError('API не ответил вовремя', { kind: 'timeout', cause })
     throw new ApiError('API недоступен', { kind: 'network', cause })
   }
 
-  if (!response.ok) throw await toHttpError(response)
-  if (options.method === 'DELETE' && response.status === 204) return
+  sessionSignal.throwIfAborted()
+  if (!response.ok) {
+    const error = await toHttpError(response)
+    sessionSignal.throwIfAborted()
+    if (response.status === 401 && !path.startsWith('/auth/')) {
+      window.dispatchEvent(new Event('reo:unauthorized'))
+    }
+    throw error
+  }
+  if (response.status === 204) return
 
+  let data: unknown
   try {
-    return await response.json()
+    data = await response.json()
   } catch (cause) {
+    sessionSignal.throwIfAborted()
     throw new ApiError('API вернул ответ не в формате JSON', { kind: 'parse', cause })
   }
+  sessionSignal.throwIfAborted()
+  return data
 }
 
 /** Тело ошибки API: {"error": {"code", "message", "details"}} — docs/api-contract.md, раздел 1.5 */

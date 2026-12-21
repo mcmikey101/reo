@@ -1,4 +1,4 @@
-"""Заглушка текущего пользователя, seed и изоляция организаций (REO-27).
+"""Seed и изоляция организаций (REO-27).
 
 Тесты проверки изоляции через API точек идут на PostgreSQL (TEST_DATABASE_URL,
 см. conftest.py). Каждый тест работает внутри транзакции, которая откатывается.
@@ -20,7 +20,7 @@ from app.errors import NotFoundError
 from app.main import create_app
 from app.models import Organization, Point, User
 from app.scope import OrgScope
-from app.seed import DEMO_ORG_ID, DEMO_USER_ID, OTHER_ORG_ID, OTHER_USER_ID, POINTS, seed
+from app.seed import DEMO_ORG_ID, OTHER_ORG_ID, OTHER_USER_ID, POINTS, seed
 
 DEMO_POINT_IDS = {row["id"] for row in POINTS if row["organization_id"] == DEMO_ORG_ID}
 OTHER_POINT_IDS = {row["id"] for row in POINTS if row["organization_id"] == OTHER_ORG_ID}
@@ -62,6 +62,7 @@ def db(engine: Engine) -> Iterator[Session]:
 @pytest.fixture
 def app(env, db: Session):
     app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: User(organization_id=DEMO_ORG_ID)
     app.dependency_overrides[get_db] = lambda: db
     return app
 
@@ -75,26 +76,6 @@ def point_name(db: Session, point_id: uuid.UUID) -> str | None:
     """Имя точки прямо из БД, мимо identity map сессии."""
     db.expire_all()
     return db.scalar(select(Point.name).where(Point.id == point_id))
-
-
-# --- Заглушка текущего пользователя ---
-
-
-def test_current_user_is_demo_user(db: Session) -> None:
-    user = get_current_user(db)
-
-    assert user.id == DEMO_USER_ID
-    assert user.organization_id == DEMO_ORG_ID
-    assert user.organization.name == "Кофейня «Зерно»"
-
-
-def test_current_user_without_seed_fails_loudly() -> None:
-    class EmptySession:
-        def get(self, *_):
-            return None
-
-    with pytest.raises(RuntimeError, match="python -m app.seed"):
-        get_current_user(EmptySession())  # type: ignore[arg-type]
 
 
 # --- Seed ---
@@ -186,7 +167,6 @@ def test_own_point_can_be_changed(api: TestClient, db: Session) -> None:
 
 
 def test_other_user_sees_only_own_organization(app, db: Session) -> None:
-    # В E10 меняется только get_current_user — фильтр следует за пользователем
     app.dependency_overrides[get_current_user] = lambda: db.get(User, OTHER_USER_ID)
     api = TestClient(app)
 

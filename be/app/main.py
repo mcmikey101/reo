@@ -1,14 +1,29 @@
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.errors import register_error_handlers
-from app.routers import dashboard, health, imports, points, reviews, sources
+from app.errors import AppError, register_error_handlers
+from app.routers import auth, dashboard, health, imports, points, reviews, sources
+
+
+class ForbiddenOrigin(AppError):
+    status_code = 403
+    code = "forbidden_origin"
+    message = "Источник запроса запрещён"
+
+
+async def check_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    if request.method in {"GET", "HEAD", "OPTIONS"} or origin is None:
+        return
+    same_origin = str(request.base_url).rstrip("/")
+    if origin != same_origin and origin not in get_settings().cors_origins:
+        raise ForbiddenOrigin()
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    app = FastAPI(title="reo API", version="0.1.0")
+    app = FastAPI(title="reo API", version="0.1.0", dependencies=[Depends(check_origin)])
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -17,6 +32,7 @@ def create_app() -> FastAPI:
         allow_headers=["*"],
     )
     register_error_handlers(app)
+    app.include_router(auth.router)
     app.include_router(dashboard.router)
     app.include_router(health.router)
     app.include_router(imports.router)

@@ -11,8 +11,10 @@ from sqlalchemy.orm import Session
 
 from app.config import Settings, get_settings
 from app.db import get_db, get_engine, get_sessionmaker
+from app.deps import get_current_user
 from app.main import create_app
-from app.seed import seed
+from app.models import User
+from app.seed import DEMO_ORG_ID, seed
 
 BE_DIR = Path(__file__).resolve().parent.parent
 
@@ -93,6 +95,7 @@ def review_db(review_engine: Engine) -> Iterator[Session]:
 @pytest.fixture
 def review_api(env, review_db: Session) -> Iterator[TestClient]:
     app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: User(organization_id=DEMO_ORG_ID)
     app.dependency_overrides[get_db] = lambda: review_db
     with TestClient(app) as client:
         yield client

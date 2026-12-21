@@ -1,6 +1,7 @@
 import { createBrowserRouter, Navigate, type RouteObject } from 'react-router'
 
-import { AppLayout } from './components/layout/AppLayout'
+import { SessionGate } from './components/SessionGate'
+import { AuthPage } from './pages/AuthPage'
 import { DashboardPage } from './pages/DashboardPage'
 import { NotFoundPage } from './pages/NotFoundPage'
 import { PointsPage } from './pages/points/PointsPage'
@@ -11,9 +12,11 @@ import { SummaryPage } from './pages/SummaryPage'
 import { paths } from './paths'
 
 export const routes: RouteObject[] = [
+  { path: paths.login, element: <AuthPage key="login" /> },
+  { path: paths.register, element: <AuthPage key="register" register /> },
   {
     path: '/',
-    element: <AppLayout />,
+    element: <SessionGate />,
     children: [
       // После входа пользователь попадает на дашборд (docs/screens.md, «Навигация»)
       { index: true, element: <Navigate to={paths.dashboard} replace /> },

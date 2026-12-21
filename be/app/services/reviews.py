@@ -1,9 +1,29 @@
+from uuid import UUID
+
 from sqlalchemy import func
 
+from app.errors import NotFoundError
 from app.models import Point, Review, ReviewSentiment, Source
 from app.schemas.reviews import ReviewList, ReviewListParams, ReviewOut, ReviewPoint, ReviewSource
 from app.scope import OrgScope
-from app.services.review_selection import select_reviews
+from app.services.review_selection import select_org_reviews, select_reviews
+
+
+def _review_out(
+    review: Review, point: Point, source: Source, analysis: ReviewSentiment | None
+) -> ReviewOut:
+    return ReviewOut(
+        id=review.id,
+        date=review.date,
+        text=review.text,
+        rating=review.rating,
+        point=ReviewPoint.model_validate(point, from_attributes=True),
+        source=ReviewSource.model_validate(source, from_attributes=True),
+        sentiment=analysis.label if analysis is not None and analysis.status == "done" else None,
+        analysis_status=analysis.status if analysis is not None else "pending",
+        external_id=review.external_id,
+        url=review.url,
+    )
 
 
 def list_reviews(scope: OrgScope, params: ReviewListParams) -> ReviewList:
@@ -29,21 +49,17 @@ def list_reviews(scope: OrgScope, params: ReviewListParams) -> ReviewList:
         .offset(params.offset)
         .limit(params.limit)
     )
-    items = [
-        ReviewOut(
-            id=review.id,
-            date=review.date,
-            text=review.text,
-            rating=review.rating,
-            point=ReviewPoint.model_validate(point, from_attributes=True),
-            source=ReviewSource.model_validate(source, from_attributes=True),
-            sentiment=analysis.label
-            if analysis is not None and analysis.status == "done"
-            else None,
-            analysis_status=analysis.status if analysis is not None else "pending",
-            external_id=review.external_id,
-            url=review.url,
-        )
-        for review, point, source, analysis in scope.db.execute(page)
-    ]
+    items = [_review_out(*row) for row in scope.db.execute(page)]
     return ReviewList(items=items, total=total, limit=params.limit, offset=params.offset)
+
+
+def get_review(scope: OrgScope, review_id: UUID) -> ReviewOut:
+    statement = (
+        select_org_reviews(scope)
+        .with_only_columns(Review, Point, Source, ReviewSentiment)
+        .where(Review.id == review_id)
+    )
+    row = scope.db.execute(statement).one_or_none()
+    if row is None:
+        raise NotFoundError("Отзыв не найден")
+    return _review_out(*row)

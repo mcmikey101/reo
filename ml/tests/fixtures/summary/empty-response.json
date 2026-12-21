@@ -1,0 +1,11 @@
+{
+  "status": "insufficient_data",
+  "reason": "no_text_reviews",
+  "model_version": "summary-1",
+  "text_count": 0,
+  "excluded_count": 0,
+  "small_sample": false,
+  "conclusion": "Недостаточно текстовых данных для суммаризации.",
+  "praise": [],
+  "complaints": []
+}

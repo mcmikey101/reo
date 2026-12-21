@@ -1,0 +1,10 @@
+{
+  "reviews": [
+    {"id": "r1", "text": "Вкусный кофе и свежая выпечка.", "label": "positive"},
+    {"id": "r2", "text": "Мне понравился вкусный кофе.", "label": "positive"},
+    {"id": "r3", "text": "Долго ждали заказ у стойки.", "label": "negative"},
+    {"id": "r4", "text": "Снова долго ждали заказ.", "label": "negative"},
+    {"id": "r5", "text": "Столик у окна.", "label": "neutral"},
+    {"id": "r6", "text": null, "label": "positive"}
+  ]
+}

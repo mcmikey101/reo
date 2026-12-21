@@ -1,6 +1,6 @@
 """reo ML-сервис: точка входа FastAPI.
 
-Контракт backend ↔ ML (docs/ml-contract.md): готовность, тональность и прогноз индекса.
+Контракт backend ↔ ML (docs/ml-contract.md): готовность, тональность, жалобы и прогноз.
 
 Корень импортов — папка ml/. Запуск из ml/:
     uvicorn api.main:app --host 0.0.0.0 --port 8001
@@ -20,6 +20,8 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.forecast import router as forecast_router
+from api.problems import Embedding, embeddings
+from api.problems import router as problems_router
 from sentiment.model import HuggingFaceSentimentModel, Probabilities
 from tsa.model import MODEL_VERSION as FORECAST_VERSION
 
@@ -77,6 +79,7 @@ class SentimentResult(BaseModel):
     label: Label | None = None
     probs: Probs | None = None
     score: float | None = None
+    embedding: Embedding | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SentimentResponse(BaseModel):
@@ -232,6 +235,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="reo ML", version="0.1.0", lifespan=lifespan)
 app.include_router(forecast_router)
+app.include_router(problems_router)
 
 
 def load_sentiment_model() -> SentimentModel:
@@ -240,7 +244,7 @@ def load_sentiment_model() -> SentimentModel:
 
 @app.exception_handler(StarletteHTTPException)
 async def http_error_handler(request: Request, exc: StarletteHTTPException) -> JSONResponse:
-    codes = {404: "not_found", 405: "method_not_allowed"}
+    codes = {404: "not_found", 405: "method_not_allowed", 503: "model_not_ready"}
     code = codes.get(exc.status_code, "http_error")
     message = exc.detail if isinstance(exc.detail, str) else "HTTP-ошибка"
     return error_response(exc.status_code, code, message, None)
@@ -303,4 +307,18 @@ def health(request: Request) -> HealthResponse | JSONResponse:
 @app.post("/v1/sentiment", response_model=SentimentResponse)
 def sentiment(body: SentimentRequest, request: Request) -> SentimentResponse:
     model = get_model(request)
-    return SentimentResponse(model_version=model.version, results=analyze(body.reviews, model))
+    results = analyze(body.reviews, model)
+    negative = [
+        (review.text, result)
+        for review, result in zip(body.reviews, results, strict=True)
+        if result.label == "negative" and result.method == "model" and review.text
+    ]
+    if negative:
+        try:
+            vectors = embeddings([text for text, _ in negative])
+            for (_, result), vector in zip(negative, vectors, strict=True):
+                result.embedding = vector
+        except Exception:
+            # Отсутствующий вектор можно вычислить позже при запросе /v1/problems.
+            logger.exception("Не удалось вычислить эмбеддинги, возвращаем тональность")
+    return SentimentResponse(model_version=model.version, results=results)

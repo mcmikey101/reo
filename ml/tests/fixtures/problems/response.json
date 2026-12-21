@@ -1,0 +1,11 @@
+{
+  "model_version": "problems-1",
+  "embedding_version": "cointegrated/rubert-tiny2@e8ed3b0c-cls512",
+  "status": "ok",
+  "reason": null,
+  "groups": [
+    {"name": "Долго ждали заказ", "review_ids": ["r1", "r3", "r6"]},
+    {"name": "Грязные столы", "review_ids": ["r2", "r5", "r7"]}
+  ],
+  "ungrouped_review_ids": ["r4"]
+}

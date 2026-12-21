@@ -341,6 +341,7 @@ def sentiment(body: SentimentRequest, request: Request) -> SentimentResponse:
             logger.exception("Не удалось вычислить эмбеддинги, возвращаем тональность")
     return SentimentResponse(model_version=model.version, results=results)
 
+
 @app.post("/v1/summary")
 def summary(body: SummaryRequest, request: Request) -> Summary:
     def classify(texts: list[str]) -> list[Label]:

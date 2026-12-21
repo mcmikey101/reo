@@ -6,20 +6,11 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, func, select, update
 
-from app.db import get_db
 from app.main import create_app
 from app.models import AuthSession, Organization, User
 
 LOGIN = {"email": "User@example.org", "password": " пароль123 "}
 REGISTER = {**LOGIN, "name": " Анна ", "organization_name": " Кафе "}
-
-
-@pytest.fixture
-def api(env, review_db):
-    app = create_app()
-    app.dependency_overrides[get_db] = lambda: review_db
-    with TestClient(app) as client:
-        yield client
 
 
 def test_registration_and_session(api, review_db):

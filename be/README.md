@@ -109,6 +109,10 @@ def create_point(scope: OrgScope, data: PointCreate) -> Point:
 
 Для HTTPS установите `COOKIE_SECURE=true`. Список разрешённых адресов фронтенда задаётся в `CORS_ORIGINS` массивом JSON, например `["http://localhost:5173"]`.
 
+## Настройки (REO-61)
+
+После входа в Swagger вызовите `GET /settings`. Отправьте `PATCH /settings` с телом `{"profile":{"name":"Анна"},"organization":{"industry":"Общепит"}}`. Повторный GET покажет новое имя и отрасль с прежним названием организации. Для очистки отрасли отправьте `{"organization":{"industry":null}}`. [Поля и ошибки API](../docs/api-contract.md#12-профиль-и-настройки-организации-reo-61-p1)
+
 ## Переменные окружения
 
 | Переменная | Значение |

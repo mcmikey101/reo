@@ -9,4 +9,8 @@ import { sourceHandlers } from './sources'
 
 export const server = setupServer(
   http.get(API_URL + '/auth/me', () => HttpResponse.json({ id: 'test', name: 'Тест', email: 'test@example.org' })),
+  http.get(API_URL + '/settings', () => HttpResponse.json({
+    profile: { name: 'Тест', email: 'test@example.org' },
+    organization: { name: 'Кафе', industry: null },
+  })),
   ...handlers, ...pointHandlers(), ...sourceHandlers())

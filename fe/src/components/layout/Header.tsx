@@ -21,11 +21,11 @@ export function Header() {
     },
   })
   return (
-    <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-line bg-surface">
+    <header className="sticky top-0 z-20 flex h-14 items-center gap-1 border-b sm:gap-3 border-line bg-surface">
       <div className="flex h-full shrink-0 items-center px-3 sm:w-58 sm:pr-4 sm:pl-5">
         <Link to={paths.dashboard} className="flex items-center gap-2.5 rounded-ctl text-ink">
           <BrandMark className="size-6.5" />
-          <span className="text-brand">reo</span>
+          <span className="text-brand max-[360px]:sr-only">reo</span>
         </Link>
       </div>
 
@@ -36,8 +36,10 @@ export function Header() {
       {logout.isError && <p role="alert" className="absolute top-full right-4 rounded-ctl bg-surface p-3 text-neg-ink shadow-pop">
         Не удалось выйти. Повторите попытку.
       </p>}
-      <button className={buttonClass({ kind: 'ghost' })} disabled={logout.isPending} onClick={() => logout.mutate()}>
-        <LogOut aria-hidden className="size-4" /> Выйти
+      <button title="Выйти" className={buttonClass({ kind: 'ghost' })} disabled={logout.isPending} onClick={() => {
+        if (window.dispatchEvent(new Event('reo:before-logout', { cancelable: true }))) logout.mutate()
+      }}>
+        <LogOut aria-hidden className="size-4" /> <span className="max-sm:sr-only">Выйти</span>
       </button>
     </header>
   )

@@ -4,6 +4,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import get_settings
 from app.errors import AppError, register_error_handlers
 from app.routers import auth, dashboard, health, imports, points, reviews, sources
+from app.routers import settings as settings_routes
 
 
 class ForbiddenOrigin(AppError):
@@ -38,6 +39,7 @@ def create_app() -> FastAPI:
     app.include_router(imports.router)
     app.include_router(points.router)
     app.include_router(reviews.router)
+    app.include_router(settings_routes.router)
     app.include_router(sources.router)
     return app
 

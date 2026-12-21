@@ -99,3 +99,11 @@ def review_api(env, review_db: Session) -> Iterator[TestClient]:
     app.dependency_overrides[get_db] = lambda: review_db
     with TestClient(app) as client:
         yield client
+
+
+@pytest.fixture
+def api(env, review_db):
+    app = create_app()
+    app.dependency_overrides[get_db] = lambda: review_db
+    with TestClient(app) as client:
+        yield client

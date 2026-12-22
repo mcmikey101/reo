@@ -13,7 +13,7 @@ from app.schemas.problems import (
     ProblemsReason,
     ProblemWeek,
 )
-from app.schemas.review_selection import ReviewSelectionParams
+from app.schemas.review_selection import ReviewSelection
 from app.scope import OrgScope
 from app.services.review_selection import TEXT_WHITESPACE, select_reviews
 
@@ -28,8 +28,7 @@ MESSAGES = {
 }
 
 
-def build_problems(scope: OrgScope, params: ReviewSelectionParams) -> DashboardProblems:
-    selection = params.resolve_selection()
+def build_problems(scope: OrgScope, selection: ReviewSelection) -> DashboardProblems:
     text = func.left(Review.text, SENTIMENT_TEXT_LIMIT)
     eligible = (
         (ReviewSentiment.status == "done")

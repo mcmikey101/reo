@@ -49,8 +49,6 @@ class SummaryExport(ReviewSummary):
     def check_summary(self) -> Self:
         if self.filters.date_from > self.filters.date_to:
             raise ValueError("Конец периода раньше начала")
-        if len(self.filters.point_ids) + len(self.filters.source_ids) > 1000:
-            raise ValueError("Слишком много фильтров")
         if self.total != self.text_count + self.excluded_count + self.omitted_count:
             raise ValueError("Неверное число отзывов")
         if self.small_sample != (self.text_count < 5):

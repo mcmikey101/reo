@@ -1,10 +1,12 @@
 import json
 from datetime import date
 from functools import partial
+from io import BytesIO
 from uuid import UUID, uuid4
 
 import httpx
 import pytest
+from pypdf import PdfReader
 from sqlalchemy.orm import Session
 
 from app.clients import ml
@@ -135,7 +137,7 @@ def test_summary_uses_dashboard_selection_and_opens_cited_review(review_api, rev
 
 def test_export_displayed_summary_without_regeneration(review_api, review_db, mock_ml):
     source = _source(review_db, CSV_POINT, kind="parser")
-    text = "Вкусный  кофе & чай <без сахара>"
+    text = "Вкусный  кофе & чай <без сахара> 👍"
     review_id = _review(review_db, source, PERIOD["date_from"], text)
     review_db.flush()
     url = "https://yandex.ru/maps/org/123/reviews"
@@ -143,7 +145,10 @@ def test_export_displayed_summary_without_regeneration(review_api, review_db, mo
     review_db.commit()
     quote = {"review_id": str(review_id), "text": text}
     mock_ml(lambda request: httpx.Response(200, json=_ml_response(1, [quote])))
-    displayed = review_api.post("/summary", params=PERIOD).json()
+    params = PERIOD | {"point_ids": [str(CSV_POINT)] * 1001}
+    summary = review_api.post("/summary", params=params)
+    assert summary.status_code == 200, summary.text
+    displayed = summary.json()
 
     mock_ml(lambda request: pytest.fail("Повторный вызов ML при выгрузке"))
     response = review_api.post("/summary/export.pdf", json=displayed)
@@ -154,6 +159,8 @@ def test_export_displayed_summary_without_regeneration(review_api, review_db, mo
     )
     assert response.content.startswith(b"%PDF-")
     assert url.encode() in response.content
+    pdf = PdfReader(BytesIO(response.content))
+    assert text in "\n".join(page.extract_text() for page in pdf.pages)
 
 
 @pytest.mark.parametrize("with_rating", [False, True])

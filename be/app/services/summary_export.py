@@ -1,6 +1,7 @@
 import re
 from html import escape
 from io import BytesIO
+from itertools import groupby
 from pathlib import Path
 from uuid import UUID
 
@@ -17,9 +18,29 @@ from app.scope import OrgScope
 from app.services.review_selection import select_reviews
 from app.services.sources import select_sources
 
+
+class UnicodeTTFont(TTFont):
+    def addObjects(self, doc):
+        subset_count = len(self.state[doc].subsets)
+        super().addObjects(doc)
+        prefix = doc.fontMapping[self.fontName][1:]
+        for index in range(subset_count):
+            font = doc.idToObject[f"{prefix}+{index}"]
+            cmap = doc.idToObject[font.ToUnicode.name]
+            # ReportLab записывает код за пределами BMP напрямую. PDF ожидает UTF-16BE.
+            cmap.content = re.sub(
+                r"(?m)^(<[0-9A-F]{2}> )<([0-9A-F]{5,6})>$",
+                lambda match: (
+                    match[1] + f"<{chr(int(match[2], 16)).encode('utf-16-be').hex().upper()}>"
+                ),
+                cmap.content,
+            )
+
+
 FONTS = Path(__file__).resolve().parents[1] / "fonts"
-for face in ("DejaVuSans", "DejaVuSans-Bold"):
-    pdfmetrics.registerFont(TTFont(face, str(FONTS / f"{face}.ttf")))
+EMOJI_FONT = "NotoEmoji"
+for face in ("DejaVuSans", "DejaVuSans-Bold", EMOJI_FONT):
+    pdfmetrics.registerFont(UnicodeTTFont(face, str(FONTS / f"{face}.ttf")))
 
 BODY = ParagraphStyle(
     "body", fontName="DejaVuSans", fontSize=10.5, leading=16, textColor="#182838", spaceAfter=5
@@ -112,10 +133,22 @@ def render_summary(
 
     def add(text: str, style: ParagraphStyle = BODY) -> None:
         # Paragraph разбирает разметку. Внешние строки всегда выводим как текст.
-        markup = escape(text, quote=False).replace("\n", "<br/>")
-        # Сохраняем повторные пробелы в дословных цитатах при переносе строк.
-        markup = re.sub(r"(?<= ) ", "&#160;", markup)
-        story.append(Paragraph(markup, style))
+        primary = pdfmetrics.getFont(style.fontName).face.charToGlyph
+        fallback = pdfmetrics.getFont(EMOJI_FONT).face.charToGlyph
+
+        def needs_fallback(char: str) -> bool:
+            code = ord(char)
+            return code not in primary and code in fallback
+
+        fragments = []
+        for use_fallback, chars in groupby(text, key=needs_fallback):
+            markup = escape("".join(chars), quote=False).replace("\n", "<br/>")
+            # Сохраняем повторные пробелы в дословных цитатах при переносе строк.
+            markup = re.sub(r"(?<= ) ", "&#160;", markup)
+            if use_fallback:
+                markup = f'<font name="{EMOJI_FONT}">{markup}</font>'
+            fragments.append(markup)
+        story.append(Paragraph("".join(fragments), style))
 
     add(organization, THESIS)
     add(f"Период: {period.date_from:%d.%m.%Y} — {period.date_to:%d.%m.%Y}", META)

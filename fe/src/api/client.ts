@@ -65,12 +65,12 @@ interface ApiRequestOptions extends RequestOptions {
   body?: object
 }
 
-export async function apiRequest(path: string, options: ApiRequestOptions): Promise<unknown> {
+async function request(path: string, options: ApiRequestOptions, accept: string) {
   const sessionSignal = sessionRequests.signal
   const timeout = AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS)
   const signals = [sessionSignal, timeout]
   if (options.signal) signals.push(options.signal)
-  const headers = new Headers({ Accept: 'application/json' })
+  const headers = new Headers({ Accept: accept })
   const { body } = options
   if (body && !(body instanceof FormData)) headers.set('Content-Type', 'application/json')
   let response: Response
@@ -97,6 +97,22 @@ export async function apiRequest(path: string, options: ApiRequestOptions): Prom
     }
     throw error
   }
+  return { response, sessionSignal }
+}
+
+export async function apiFile(path: string, options: ApiRequestOptions, type: string) {
+  const { response, sessionSignal } = await request(path, options, type + ', application/json')
+  if (response.headers.get('Content-Type')?.split(';')[0] !== type) {
+    throw new ApiError('Сервер вернул неожиданный формат файла', { kind: 'parse' })
+  }
+  const blob = await response.blob()
+  sessionSignal.throwIfAborted()
+  if (!blob.size) throw new ApiError('Сервер вернул пустой файл', { kind: 'parse' })
+  return { blob, disposition: response.headers.get('Content-Disposition') }
+}
+
+export async function apiRequest(path: string, options: ApiRequestOptions): Promise<unknown> {
+  const { response, sessionSignal } = await request(path, options, 'application/json')
   if (response.status === 204) return
 
   let data: unknown

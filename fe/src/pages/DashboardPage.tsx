@@ -4,6 +4,7 @@ import { Link } from 'react-router'
 import { selectionParams, useDashboard } from '../api/dashboard'
 import { buttonClass } from '../components/button'
 import { EmptyState } from '../components/EmptyState'
+import { ExportButton } from '../components/ExportButton'
 import { PageHeader } from '../components/PageHeader'
 import { DashboardFilters } from './dashboard/DashboardFilters'
 import { DashboardMetrics } from './dashboard/DashboardMetrics'
@@ -21,10 +22,13 @@ export function DashboardPage() {
   return <>
     <div className={showReviews ? 'flex min-w-0 flex-col gap-4 2xl:pr-120' : 'flex min-w-0 flex-col gap-4'}>
       <PageHeader title="Дашборд" description="Показатели по выбранным точкам, источникам и периоду"
-        actions={valid && !waitingForSources && dashboard.data && dashboard.data.kpis.reviews_count > 0 &&
-          <Link className={buttonClass()} to={'?' + selectionParams(dashboard.data.filters) + '&view=reviews'} preventScrollReset>
-            Открыть отзывы <ArrowRight aria-hidden className="size-4" />
-          </Link>} />
+        actions={valid && !waitingForSources && dashboard.data && <>
+          <ExportButton key={params} format="XLSX" filters={dashboard.data.filters} />
+          {dashboard.data.kpis.reviews_count > 0 &&
+            <Link className={buttonClass()} to={'?' + selectionParams(dashboard.data.filters) + '&view=reviews'} preventScrollReset>
+              Открыть отзывы <ArrowRight aria-hidden className="size-4" />
+            </Link>}
+        </>} />
       <DashboardFilters selection={selection} sources={sources} onChange={change} reset={reset} />
       {!valid ? <p role="alert">Проверьте период. Начальная дата должна быть не позже конечной.</p> :
         waitingForSources || dashboard.isPending ? <output>Загружаем показатели…</output> :

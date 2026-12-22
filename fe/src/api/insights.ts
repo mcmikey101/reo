@@ -4,16 +4,20 @@ import { apiRequest } from './client'
 import type { Selection } from './dashboard'
 
 export interface Thesis {
+  method: 'generated' | 'extractive'
   text: string
   review_count: number
   quotes: { review_id: string; text: string }[]
 }
 
-interface Summary {
+export interface Summary {
   filters: Selection
   status: 'ok' | 'insufficient_data'
   generated_at: string
   total: number
+  reason: string | null
+  model_version: string | null
+  excluded_count: number
   text_count: number
   omitted_count: number
   small_sample: boolean

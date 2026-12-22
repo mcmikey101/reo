@@ -27,7 +27,7 @@ export function PageHeader({ title, description, count, actions }: PageHeaderPro
         </div>
         {description && <p className="text-small text-ink-2">{description}</p>}
       </div>
-      {actions && <div className="flex items-center gap-2">{actions}</div>}
+      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   )
 }

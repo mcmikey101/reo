@@ -1,8 +1,8 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Self
 from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import AwareDatetime, BaseModel, Field, model_validator
 
 from app.schemas.review_selection import ReviewSelection
 
@@ -36,3 +36,26 @@ class ReviewSummary(SummaryResult):
     generated_at: datetime
     total: int = Field(ge=0)
     omitted_count: int = Field(ge=0)
+
+
+class SummaryExport(ReviewSummary):
+    status: Literal["ok"]
+    reason: None
+    generated_at: AwareDatetime
+    text_count: int = Field(ge=1, le=1000)
+    conclusion: str = Field(pattern=r"\S", max_length=10_000)
+
+    @model_validator(mode="after")
+    def check_summary(self) -> Self:
+        if self.filters.date_from > self.filters.date_to:
+            raise ValueError("Конец периода раньше начала")
+        if self.total != self.text_count + self.excluded_count + self.omitted_count:
+            raise ValueError("Неверное число отзывов")
+        if self.small_sample != (self.text_count < 5):
+            raise ValueError("Неверный признак малой выборки")
+        for point in self.praise + self.complaints:
+            if not len(point.quotes) <= point.review_count <= self.text_count:
+                raise ValueError("Неверное число подтверждающих отзывов")
+            if len(point.text) > 1000 or any(len(q.text) > 10_000 for q in point.quotes):
+                raise ValueError("Слишком длинный тезис или цитата")
+        return self

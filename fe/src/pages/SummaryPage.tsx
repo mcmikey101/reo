@@ -1,8 +1,7 @@
 import { TextQuote } from 'lucide-react'
 import { useState } from 'react'
-import { useSearchParams } from 'react-router'
 
-import { readSelection, selectionParams, useDashboardSources, type Selection } from '../api/dashboard'
+import { selectionParams, type Selection } from '../api/dashboard'
 import { useSummary, type Thesis } from '../api/insights'
 import { usePoints } from '../api/points'
 import { buttonClass } from '../components/button'
@@ -10,6 +9,7 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { DashboardFilters } from './dashboard/DashboardFilters'
 import { SelectedReviews } from './dashboard/SelectedReviews'
+import { useAnalyticsSelection } from './dashboard/useAnalyticsSelection'
 
 function keyFor(selection: Selection) {
   return selectionParams({ ...selection, point_ids: [...selection.point_ids].sort(), source_ids: [...selection.source_ids].sort() }).toString()
@@ -32,35 +32,25 @@ function Theses({ title, items, open }: { title: string; items: Thesis[]; open: 
 }
 
 export function SummaryPage() {
-  const [search, setSearch] = useSearchParams()
-  const selection = readSelection(search)
-  const sources = useDashboardSources(true)
+  const { selection, params, sources, valid, waitingForSources, change, reset } = useAnalyticsSelection()
   const points = usePoints('')
   const pointList = points.data?.pages.flatMap(p => p.items)
-  const { data, generation, pending } = useSummary()
+  const { data, generate, pending, error } = useSummary()
   const [id, setId] = useState<string>()
-  const valid = !!selection.date_from && selection.date_from <= selection.date_to
   const stale = data && keyFor(selection) !== keyFor(data.filters)
-
-  function change(next: Selection) {
-    if (next.point_ids.length && sources.data) {
-      next.source_ids = next.source_ids.filter(sourceId =>
-        sources.data.some(s => s.id === sourceId && next.point_ids.includes(s.point_id)))
-    }
-    setSearch(selectionParams(next), { replace: true })
-  }
 
   return <>
     <PageHeader title="Суммаризация" description="Выводы по отзывам с цитатами и ссылками на исходные тексты"
-      actions={<button className={buttonClass({ kind: 'primary' })} disabled={pending || !valid}
-        onClick={() => generation.mutate(selectionParams(selection).toString())}>
-        {pending ? 'Формируем…' : generation.error ? 'Повторить' : data ? 'Обновить' : 'Сформировать'}
+      actions={<button className={buttonClass({ kind: 'primary' })} disabled={pending || !valid || waitingForSources}
+        onClick={() => generate(params)}>
+        {pending ? 'Формируем…' : error ? 'Повторить' : data ? 'Обновить' : 'Сформировать'}
       </button>} />
-    <DashboardFilters selection={selection} sources={sources} onChange={change} reset={() => setSearch({}, { replace: true })} />
+    <DashboardFilters selection={selection} sources={sources} onChange={change} reset={reset} />
     {!valid && <p role="alert">Проверьте период. Начальная дата должна быть не позже конечной.</p>}
+    {valid && waitingForSources && <output>Проверяем источники выборки…</output>}
     {pending && <output>Формируем сводку. Это может занять до двух минут.</output>}
-    {generation.error && <p role="alert">Не удалось сформировать сводку. {generation.error.message}</p>}
-    {!data && !pending && !generation.error && <EmptyState icon={TextQuote} title="Суммаризация ещё не сформирована"
+    {error && <p role="alert">Не удалось сформировать сводку. {error.message}</p>}
+    {!data && !pending && !error && <EmptyState icon={TextQuote} title="Суммаризация ещё не сформирована"
       text="Выберите точки, источники и период, затем нажмите «Сформировать», чтобы увидеть вывод и цитаты." />}
     {data && <>
       <section className="space-y-2 rounded-sheet border border-line bg-surface p-5">

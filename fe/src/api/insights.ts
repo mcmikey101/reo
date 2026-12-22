@@ -1,4 +1,4 @@
-import { skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { skipToken, useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { apiRequest } from './client'
 import type { Selection } from './dashboard'
@@ -47,7 +47,10 @@ const summaryKey = ['last-summary'] as const
 export function useSummary() {
   const client = useQueryClient()
   const { data } = useQuery<Summary>({ queryKey: summaryKey, queryFn: skipToken, gcTime: Infinity })
-  const pending = useIsMutating({ mutationKey: summaryKey }) > 0
+  const latest = useMutationState({
+    filters: { mutationKey: summaryKey, exact: true },
+    select: mutation => ({ status: mutation.state.status, error: mutation.state.error }),
+  }).at(-1)
   const generation = useMutation({
     mutationKey: summaryKey,
     mutationFn: async (params: string) => {
@@ -62,12 +65,12 @@ export function useSummary() {
     },
     onSuccess: result => { client.setQueryData(summaryKey, result) },
   })
-  return { data, generation, pending }
+  return { data, generate: generation.mutate, pending: latest?.status === 'pending', error: latest?.error }
 }
 
 export function useProblems(params: string) {
   return useQuery({
-    queryKey: ['dashboard', 'problems', params], retry: false, staleTime: 60_000,
+    queryKey: ['dashboard', 'problems', params], retry: false, staleTime: 60_000, refetchOnWindowFocus: false,
     queryFn: async ({ signal }) => {
       const result = await apiRequest('/dashboard/problems?' + params, { method: 'POST', signal, timeoutMs: 130_000 }) as Problems
       if (!validFilters(result?.filters) || !Array.isArray(result.groups) ||

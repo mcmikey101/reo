@@ -133,6 +133,29 @@ def test_summary_uses_dashboard_selection_and_opens_cited_review(review_api, rev
     assert foreign.json() == missing.json()
 
 
+def test_export_displayed_summary_without_regeneration(review_api, review_db, mock_ml):
+    source = _source(review_db, CSV_POINT, kind="parser")
+    text = "Вкусный  кофе & чай <без сахара>"
+    review_id = _review(review_db, source, PERIOD["date_from"], text)
+    review_db.flush()
+    url = "https://yandex.ru/maps/org/123/reviews"
+    review_db.get(Review, review_id).url = url
+    review_db.commit()
+    quote = {"review_id": str(review_id), "text": text}
+    mock_ml(lambda request: httpx.Response(200, json=_ml_response(1, [quote])))
+    displayed = review_api.post("/summary", params=PERIOD).json()
+
+    mock_ml(lambda request: pytest.fail("Повторный вызов ML при выгрузке"))
+    response = review_api.post("/summary/export.pdf", json=displayed)
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "application/pdf"
+    assert response.headers["content-disposition"] == (
+        'attachment; filename="reo-summary-2026-11-24_2026-12-13.pdf"'
+    )
+    assert response.content.startswith(b"%PDF-")
+    assert url.encode() in response.content
+
+
 @pytest.mark.parametrize("with_rating", [False, True])
 def test_summary_without_text_responds_without_ml(review_api, review_db, mock_ml, with_rating):
     if with_rating:

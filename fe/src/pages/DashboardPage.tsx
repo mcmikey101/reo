@@ -8,6 +8,7 @@ import { EmptyState } from '../components/EmptyState'
 import { PageHeader } from '../components/PageHeader'
 import { DashboardFilters } from './dashboard/DashboardFilters'
 import { DashboardMetrics } from './dashboard/DashboardMetrics'
+import { Problems } from './dashboard/Problems'
 import { SelectedReviews } from './dashboard/SelectedReviews'
 
 export function DashboardPage() {
@@ -50,7 +51,10 @@ export function DashboardPage() {
           <button className={buttonClass()} onClick={() => void dashboard.refetch()}>Повторить</button>
         </div> : dashboard.data.kpis.reviews_count === 0 && !hasModelSeries ?
           <EmptyState icon={LayoutDashboard} title="Данных для анализа пока нет" text="В этой выборке нет отзывов. Измените точки, источники или период." /> :
-          <DashboardMetrics data={dashboard.data} />}
+          <>
+            <DashboardMetrics data={dashboard.data} />
+            {!showReviews && <Problems key={params} params={params} weeks={dashboard.data.weekly.map(w => w.week_start)} />}
+          </>}
     </div>
     {showReviews && <SelectedReviews selection={params} search={search} />}
   </>

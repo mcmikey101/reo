@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 
-import { ApiError, apiGet } from './client'
+import { ApiError, apiGet, apiRequest } from './client'
 
 export interface Selection {
   point_ids: string[]
@@ -151,11 +151,20 @@ export function reviewSentiment(review: Review) {
 
 export const reviewsPageSize = 10
 
-export function useSelectedReviews(params: string) {
+export type ReviewTarget = { id: string } | { filters: Selection; review_ids: string[]; name: string }
+
+export function useSelectedReviews(params: string, target?: ReviewTarget, offset = 0) {
   return useQuery({
-    queryKey: [...dashboardKey, 'reviews', params], retry: false,
+    queryKey: [...dashboardKey, 'reviews', params, target, offset], retry: false,
     queryFn: async ({ signal }) => {
-      const page = await apiGet('/reviews?' + params + '&limit=' + reviewsPageSize, { signal }) as { items: Review[]; total: number } | null
+      const response = !target
+        ? await apiGet('/reviews?' + params + '&limit=' + reviewsPageSize, { signal })
+        : 'id' in target
+          ? { items: [await apiGet('/reviews/' + encodeURIComponent(target.id), { signal })], total: 1 }
+          : await apiRequest('/dashboard/problems/reviews', {
+            method: 'POST', signal, body: { ...target.filters, review_ids: target.review_ids, offset, limit: reviewsPageSize },
+          })
+      const page = response as { items: Review[]; total: number } | null
       if (!page || !isCount(page.total) || !Array.isArray(page.items) || !page.items.every(r => r && typeof r.id === 'string' &&
         typeof r.date === 'string' && typeof r.point?.name === 'string' && typeof r.source?.name === 'string' &&
         (r.text === null || typeof r.text === 'string') && nullableNumber(r.rating) &&

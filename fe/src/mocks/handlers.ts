@@ -17,6 +17,15 @@ function healthScenario(): string | null {
 }
 
 export const handlers = [
+  http.post(API_URL + '/dashboard/problems', ({ request }) => HttpResponse.json({
+    filters: readSelection(new URL(request.url).searchParams), total: 0, groups: [],
+    status: 'insufficient_data', message: 'Недостаточно отрицательных отзывов с текстом.',
+  })),
+  http.post(API_URL + '/summary', ({ request }) => HttpResponse.json({
+    filters: readSelection(new URL(request.url).searchParams), generated_at: new Date().toISOString(),
+    total: 0, text_count: 0, status: 'insufficient_data', praise: [], complaints: [],
+    conclusion: 'Недостаточно текстовых данных для суммаризации.',
+  })),
   http.get(`${API_URL}/dashboard`, ({ request }) => HttpResponse.json({
     filters: readSelection(new URL(request.url).searchParams),
     kpis: { reviews_count: 0, processed_reviews_count: 0, ratings_count: 0, satisfaction_index: null,

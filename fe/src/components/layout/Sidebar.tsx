@@ -1,7 +1,9 @@
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { useId } from 'react'
-import { NavLink } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 
+import { readSelection, selectionParams } from '../../api/dashboard'
+import { paths } from '../../paths'
 import { cx } from '../../lib/cx'
 import { navGroups, settingsItem, type NavGroup, type NavItem } from './navigation'
 
@@ -21,9 +23,12 @@ function itemClass(active: boolean, collapsed: boolean): string {
 
 function SidebarLink({ item, collapsed }: { item: NavItem; collapsed: boolean }) {
   const Icon = item.icon
+  const { pathname, search } = useLocation()
+  const analytics: string[] = [paths.dashboard, paths.summary]
+  const keepFilters = analytics.includes(pathname) && analytics.includes(item.to) && search
   return (
     <NavLink
-      to={item.to}
+      to={keepFilters ? item.to + '?' + selectionParams(readSelection(new URLSearchParams(search))) : item.to}
       title={collapsed ? item.label : undefined}
       className={({ isActive }) => itemClass(isActive, collapsed)}
     >
